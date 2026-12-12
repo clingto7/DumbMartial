@@ -37,6 +37,8 @@
 
 ## 5. Locked Whitebox v1 Rules & Testing Seams
 
+For simultaneous strikes, defensive Posture effects and timeout trade-offs, see [ADR-0005](../adr/0005-whitebox-contact-posture-and-guard.md). For the shared resolution contract between headless simulation and live 3D contact, see [ADR-0006](../adr/0006-shared-beat-resolution.md).
+
 All initial design parameters are locked for Whitebox Prototype v1 implementation:
 
 1. **Timed Decision Window & Timeout Fallback**: Each Beat slows time (e.g., ~1.5–2.0s real-time window at ~0.08× timescale) while the opponent's open-hand **Telegraph** is visible. If the timer expires without player input, the player automatically executes **Hasty Guard**, absorbing impact with a minor **Posture** penalty.
