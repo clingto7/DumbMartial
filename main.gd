@@ -1,8 +1,10 @@
 extends Node3D
 
 const Beat = preload("res://beat.gd")
-const WINDOW = 1.8
 const Run = preload("res://run.gd")
+const WINDOW = 1.8
+
+var arena
 var run
 var fighters := []
 var hurtboxes := []
@@ -15,12 +17,16 @@ var intent := ""
 var remaining := 0.0
 var deadline_ms := 0
 var hitstop := 0.0
-var reactions := ["",""]
+var cam_shake := 0.0
+var last_msec := 0
+var reactions := ["", ""]
 var log_text := ""
 var run_seed := 0
 
+
 func _ready() -> void:
-	add_child(preload("res://arena.gd").new())
+	arena = preload("res://arena.gd").new()
+	add_child(arena)
 	for i in 2:
 		var fighter := preload("res://fighter.gd").new()
 		add_child(fighter)
@@ -32,7 +38,9 @@ func _ready() -> void:
 	add_child(hud)
 	hud.picked.connect(choose)
 	hud.upgraded.connect(upgrade)
+	last_msec = Time.get_ticks_msec()
 	restart()
+
 
 func volume(parent: Node3D, hurt: bool) -> Area3D:
 	var area := Area3D.new()
@@ -41,34 +49,46 @@ func volume(parent: Node3D, hurt: bool) -> Area3D:
 	area.monitoring = not hurt
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(.4, 1.65, .4)
+	box.size = Vector3(0.4, 1.65, 0.4)
 	shape.shape = box
 	area.add_child(shape)
 	parent.add_child(area)
-	area.position.y = .86
+	area.position.y = 0.86
 	return area
+
 
 func _exit_tree() -> void:
 	Engine.time_scale = 1
 
+
 func restart() -> void:
+	cam_shake = 0.0
+	arena.impact_timer = 0.0
+	arena.impact_root.visible = false
 	for fighter in fighters:
+		fighter.visual_offset = Vector3.ZERO
 		flash(fighter, false)
+	hud.clear_callout()
 	run = Run.new(run_seed if run_seed else randi())
 	start_fight()
+
 
 func upgrade(index: int) -> void:
 	if run.pick(index):
 		start_fight()
 
+
 func start_fight() -> void:
 	hud.clear_result()
+	hud.clear_callout()
 	hud.set_upgrade(run.upgrade)
 	beat = run.beat
 	number = 0
-	hitstop = 0
+	hitstop = 0.0
+	cam_shake = 0.0
 	log_text = "Read the wind-up. Pick a move before time runs out."
 	opening()
+
 
 func opening() -> void:
 	beat.begin()
@@ -77,18 +97,25 @@ func opening() -> void:
 	phase = "DecisionWindow"
 	remaining = WINDOW
 	deadline_ms = Time.get_ticks_msec() + int(WINDOW * 1000)
-	reactions = ["",""]
-	Engine.time_scale = .08
+	reactions = ["", ""]
+	Engine.time_scale = 0.08
 	for i in 2:
 		var u: Dictionary = beat.units[i]
-		fighters[i].position = Vector3(u.pos.x,0,u.pos.y)
-		fighters[i].rotation.y = atan2(-u.facing.x,-u.facing.y)
-		fighters[i].pose("" if i == 0 else intent, u.posture, 0, "")
-	hud.countdown(1)
+		fighters[i].visual_offset = Vector3.ZERO
+		fighters[i].position = Vector3(u.pos.x, 0, u.pos.y)
+		fighters[i].rotation.y = atan2(-u.facing.x, -u.facing.y)
+		fighters[i].pose("" if i == 0 else intent, u.posture, 0.0, "")
+	arena.set_telegraph(beat.units[1].pos, beat.units[1].facing, intent, true)
+	arena.set_postures(beat.units)
+	hud.clear_callout()
+	hud.set_telegraph(intent)
+	hud.countdown(1.0)
 	refresh()
+
 
 func refresh() -> void:
 	hud.refresh(beat.units, run.fight, number, log_text, phase == "DecisionWindow")
+
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -100,38 +127,55 @@ func _input(event: InputEvent) -> void:
 			else:
 				choose(event.keycode - KEY_1)
 
+
 func choose(index: int) -> void:
 	if phase != "DecisionWindow":
 		return
 	if Time.get_ticks_msec() >= deadline_ms:
 		index = -1
 	phase = "Execution"
-	Engine.time_scale = 1
+	Engine.time_scale = 1.0
 	beat.commit(Beat.MOVES[index] if index >= 0 else "", intent)
 	for i in 2:
 		var move: String = beat.units[i].move
 		if move in Beat.STRIKES:
 			var s: Dictionary = Beat.STRIKES[move]
-			var length: float = s.reach - .2
-			hitboxes[i].position = Vector3(0,1.32 if move == Beat.JAB else .31,-length/2)
-			hitboxes[i].get_child(0).shape.size = Vector3(2*(s.width-.2),.28,length)
-	hud.countdown(0)
+			var length: float = s.reach - 0.2
+			hitboxes[i].position = Vector3(0, 1.32 if move == Beat.JAB else 0.31, -length / 2.0)
+			hitboxes[i].get_child(0).shape.size = Vector3(2.0 * (s.width - 0.2), 0.28, length)
+	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
+	arena.set_postures(beat.units)
+	hud.set_telegraph("")
+	hud.countdown(0.0)
 	refresh()
+
+
+func _process(_delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	var wall_dt := clampf((now - last_msec) / 1000.0, 0.0, 0.05)
+	last_msec = now
+	cam_shake = maxf(0.0, cam_shake - wall_dt * 1.35)
+	arena.step_vfx(wall_dt)
+	for fighter in fighters:
+		fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 14.0, 0.0, 1.0))
+	if fighters.size() == 2:
+		arena.frame_fighters(fighters[0].position, fighters[1].position, phase == "DecisionWindow", cam_shake, wall_dt)
+
 
 func _physics_process(delta: float) -> void:
 	if phase == "DecisionWindow":
 		remaining = (deadline_ms - Time.get_ticks_msec()) / 1000.0
-		hud.countdown(maxf(0,remaining/WINDOW))
+		hud.countdown(maxf(0.0, remaining / WINDOW))
 		for i in 2:
-			fighters[i].pose("" if i == 0 else intent,beat.units[i].posture,1-remaining/WINDOW,"")
-		if remaining <= 0:
+			fighters[i].pose("" if i == 0 else intent, beat.units[i].posture, 1.0 - remaining / WINDOW, "")
+		if remaining <= 0.0:
 			choose(-1)
 		return
 	if phase != "Execution":
 		return
-	if hitstop > 0:
+	if hitstop > 0.0:
 		hitstop -= delta
-		if hitstop <= 0:
+		if hitstop <= 0.0:
 			for fighter in fighters:
 				flash(fighter, false)
 		return
@@ -139,20 +183,38 @@ func _physics_process(delta: float) -> void:
 	var hits := []
 	for i in 2:
 		var u: Dictionary = beat.units[i]
-		fighters[i].position = Vector3(u.pos.x,0,u.pos.y)
-		if beat.active(i) and hitboxes[i].overlaps_area(hurtboxes[1-i]):
+		fighters[i].position = Vector3(u.pos.x, 0, u.pos.y)
+		if beat.active(i) and hitboxes[i].overlaps_area(hurtboxes[1 - i]):
 			hits.append(i)
 	if hits:
 		var count: int = beat.contacts.size()
 		beat.resolve_tick(hits)
+		arena.set_postures(beat.units)
+		var max_stop := 0.05
 		for hit in beat.contacts.slice(count):
-			var target: int = hit.attacker if hit.tier == "Parried Off-Balance" else 1-hit.attacker
+			var target: int = hit.attacker if hit.tier == "Parried Off-Balance" else 1 - hit.attacker
 			reactions[target] = hit.tier
 			flash(fighters[target], true)
-		hitstop = .09
+			var atk_pos: Vector3 = fighters[hit.attacker].position
+			var def_pos: Vector3 = fighters[1 - hit.attacker].position
+			var contact_y := 1.28 if hit.move == Beat.JAB else 0.42
+			var contact_pt := (atk_pos + def_pos) * 0.5 + Vector3(0.0, contact_y, 0.0)
+			arena.trigger_impact(contact_pt, hit.tier)
+			var push_dir := (def_pos - atk_pos)
+			push_dir.y = 0.0
+			if push_dir.length() > 0.001:
+				push_dir = push_dir.normalized()
+			var push_mag := float({"Guard Break": 0.28, "Clean Hit": 0.18, "Parried Off-Balance": 0.14}.get(hit.tier, 0.08))
+			if hit.tier == "Parried Off-Balance":
+				fighters[target].visual_offset = -push_dir * push_mag
+			else:
+				fighters[target].visual_offset = push_dir * push_mag
+			cam_shake = maxf(cam_shake, float({"Guard Break": 0.22, "Parried Off-Balance": 0.16, "Clean Hit": 0.14}.get(hit.tier, 0.07)))
+			max_stop = maxf(max_stop, float({"Guard Break": 0.13, "Parried Off-Balance": 0.10, "Clean Hit": 0.09}.get(hit.tier, 0.05)))
+		hitstop = max_stop
 	for i in 2:
 		var u: Dictionary = beat.units[i]
-		fighters[i].pose(u.move,u.posture,beat.elapsed,reactions[i])
+		fighters[i].pose(u.move, u.posture, beat.elapsed, reactions[i])
 	if hits or beat.elapsed == 27:
 		describe()
 	if beat.elapsed >= 45:
@@ -164,14 +226,16 @@ func _physics_process(delta: float) -> void:
 			refresh()
 			hud.show_result(result)
 
+
 func flash(fighter: Node, on: bool) -> void:
-	for mesh in fighter.find_children("*","MeshInstance3D",true,false):
+	for mesh in fighter.find_children("*", "MeshInstance3D", true, false):
 		if on:
 			var mat := StandardMaterial3D.new()
 			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			mesh.material_overlay = mat
 		else:
 			mesh.material_overlay = null
+
 
 func describe() -> void:
 	var lines := PackedStringArray()
@@ -185,20 +249,38 @@ func describe() -> void:
 		var reason := "No strike"
 		if a.move in Beat.STRIKES or b.move in Beat.STRIKES:
 			reason = "Outside reach"
-			if a.move in ["Left","Right"] or b.move in ["Left","Right"]:
+			if a.move in ["Left", "Right"] or b.move in ["Left", "Right"]:
 				reason = "Depth Sidestep"
-		lines.append("%s / %s · %s · No contact · No Check" % [a.move,b.move,reason])
-	elif beat.contacts.size() == 1:
-		var responder: Dictionary = beat.units[1 - beat.contacts[0].attacker]
-		var response: String = responder.move
-		if response in Beat.STRIKES:
-			var tick: int = Beat.STRIKES[response].tick
-			if responder.hp == 0 and tick > beat.contacts[0].tick:
-				response += " cancelled by KO"
-			elif tick > beat.elapsed:
-				response += " pending"
-			else:
-				response += " missed"
-		lines.append(response)
+		lines.append("%s / %s · %s · No contact · No Check" % [a.move, b.move, reason])
+		hud.show_callout(
+			"EVADED — %s" % reason.to_upper() if reason == "Depth Sidestep" else reason.to_upper(),
+			"%s vs %s  ·  No contact  ·  Posture: %s / %s" % [a.move, b.move, a.posture, b.posture],
+			Color("#59e6e5") if reason == "Depth Sidestep" else Color("#abbad2")
+		)
+	else:
+		var lead_hit: Dictionary = beat.contacts[-1]
+		var accent := Color("#ffce78")
+		if lead_hit.tier == "Guard Break":
+			accent = Color("#ff8077")
+		elif lead_hit.tier == "Parried Off-Balance":
+			accent = Color("#59e6e5")
+		var dmg_txt := "  -%d HP" % lead_hit.damage if lead_hit.damage > 0 else ""
+		hud.show_callout(
+			"%s!%s" % [lead_hit.tier.to_upper(), dmg_txt],
+			" | ".join(lines) + "  ·  Posture: %s / %s" % [a.posture, b.posture],
+			accent
+		)
+		if beat.contacts.size() == 1:
+			var responder: Dictionary = beat.units[1 - beat.contacts[0].attacker]
+			var response: String = responder.move
+			if response in Beat.STRIKES:
+				var tick: int = Beat.STRIKES[response].tick
+				if responder.hp == 0 and tick > beat.contacts[0].tick:
+					response += " cancelled by KO"
+				elif tick > beat.elapsed:
+					response += " pending"
+				else:
+					response += " missed"
+			lines.append(response)
 	log_text = (run.upgrade + "   ·   " if run.upgrade else "") + "   |   ".join(lines) + "   ·   " + a.posture + " / " + b.posture
 	refresh()

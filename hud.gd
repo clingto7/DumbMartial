@@ -1,16 +1,28 @@
 extends CanvasLayer
 
 signal picked(index: int)
+signal upgraded(index: int)
 
 const Beat = preload("res://beat.gd")
 const INK := Color("#101624")
+const PANEL_BG := Color("#101624e8")
 const TRACK := Color("#2c394f")
 const TEXT := Color("#f2f6ff")
 const MUTED := Color("#abbad2")
 const CYAN := Color("#59e6e5")
 const CORAL := Color("#ff8077")
 const GOLD := Color("#ffce78")
+const AMBER := Color("#ffae57")
 const BAR_WIDTH := 500
+
+const TELEGRAPH_HINTS := {
+	Beat.JAB: "OPPONENT WIND-UP:  STRAIGHT JAB  (FAST · LINEAR)",
+	Beat.SWEEP: "OPPONENT WIND-UP:  LOW SWEEP  (WIDE · LOW)",
+	Beat.GUARD: "OPPONENT WIND-UP:  GUARD  (+3 DEF)",
+	Beat.STEP: "OPPONENT WIND-UP:  STEP-IN  (CLOSING IN)",
+	"Left": "OPPONENT WIND-UP:  SIDESTEP LEFT  (DEPTH EVADE)",
+	"Right": "OPPONENT WIND-UP:  SIDESTEP RIGHT  (DEPTH EVADE)",
+}
 
 var log_label: Label
 var _health: Array[Label] = []
@@ -22,6 +34,15 @@ var _beat: Label
 var _phase: Label
 var _timer: ColorRect
 
+var _telegraph_box: ColorRect
+var _telegraph_label: Label
+var _callout_box: ColorRect
+var _callout_title: Label
+var _callout_detail: Label
+
+var overlay: Control
+var upgrade_label: Label
+
 
 func _ready() -> void:
 	_box(Rect2(0, 0, 1280, 125), INK)
@@ -29,6 +50,19 @@ func _ready() -> void:
 	_fighter_panel(740, "OPPONENT", CORAL, true)
 	_fight = _label(Rect2(540, 20, 200, 24), "", 15, MUTED)
 	_beat = _label(Rect2(540, 42, 200, 44), "", 30, TEXT)
+
+	_telegraph_box = _box(Rect2(340, 134, 600, 38), Color("#26151ce6"))
+	_telegraph_label = _label(Rect2(350, 134, 580, 38), "", 17, CORAL)
+	_telegraph_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_telegraph_box.visible = false
+	_telegraph_label.visible = false
+
+	_callout_box = _box(Rect2(260, 134, 760, 74), PANEL_BG)
+	_callout_title = _label(Rect2(276, 138, 728, 38), "", 28, GOLD)
+	_callout_detail = _label(Rect2(276, 176, 728, 26), "", 15, TEXT)
+	_callout_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_callout_detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clear_callout()
 
 	_box(Rect2(0, 550, 1280, 170), INK)
 	log_label = _label(Rect2(40, 556, 1200, 32), "", 18, TEXT)
@@ -50,7 +84,7 @@ func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> void:
 	_bars.append(_box(track, tint))
 	for mark in range(1, 10):
 		_box(Rect2(x + mark * 50 - 1, 54, 2, 16), INK)
-	_postures.append(_label(Rect2(x, 77, BAR_WIDTH, 30), "", 17, MUTED, outer))
+	_postures.append(_label(Rect2(x, 77, BAR_WIDTH, 30), "", 16, MUTED, outer))
 
 
 func _move_button(index: int, move: String) -> void:
@@ -79,16 +113,47 @@ func _style(fill: Color) -> StyleBoxFlat:
 	return style
 
 
+func set_telegraph(intent: String) -> void:
+	var show := not intent.is_empty()
+	_telegraph_box.visible = show
+	_telegraph_label.visible = show
+	if show:
+		_telegraph_label.text = TELEGRAPH_HINTS.get(intent, "OPPONENT WIND-UP: " + intent.to_upper())
+
+
+func show_callout(headline: String, detail: String, accent: Color) -> void:
+	_callout_box.visible = true
+	_callout_title.visible = true
+	_callout_detail.visible = true
+	_callout_title.text = headline
+	_callout_title.add_theme_color_override("font_color", accent)
+	_callout_detail.text = detail
+
+
+func clear_callout() -> void:
+	_callout_box.visible = false
+	_callout_title.visible = false
+	_callout_detail.visible = false
+
+
 func refresh(units: Array, fight_number: int, beat_number: int, log_text: String, deciding: bool) -> void:
 	for i in 2:
 		var hp: int = units[i].hp
+		var p_name: String = units[i].posture
+		var p_mod: int = Beat.DEFENSE.get(p_name, 0)
+		var mod_str := "(0)" if p_mod == 0 else "(%d)" % p_mod
 		_health[i].text = "%d HP" % hp
 		_bars[i].size.x = BAR_WIDTH * hp / 100.0
 		if i == 1:
 			_bars[i].position.x = 1240 - _bars[i].size.x
-		_postures[i].text = "POSTURE    %s      F %d   A %d" % [
-			units[i].posture, units[i].force, units[i].agility]
-		_postures[i].add_theme_color_override("font_color", GOLD if units[i].posture == "Off-Balance" else MUTED)
+		_postures[i].text = "POSTURE  %s %s    F %d   A %d" % [
+			p_name.to_upper(), mod_str, units[i].force, units[i].agility]
+		var p_color := MUTED
+		if p_name == "Off-Balance":
+			p_color = CORAL
+		elif p_name == "Forward":
+			p_color = AMBER
+		_postures[i].add_theme_color_override("font_color", p_color)
 	_fight.text = "FIGHT  %02d" % fight_number
 	_beat.text = "BEAT %02d" % beat_number
 	log_label.text = log_text
@@ -136,14 +201,12 @@ func _label(rect: Rect2, value: String, pixels: int, tint: Color,
 	_place(label, rect)
 	return label
 
-signal upgraded(index: int)
-var overlay: Control
-var upgrade_label: Label
 
 func set_upgrade(text: String) -> void:
 	if not upgrade_label:
-		upgrade_label = _label(Rect2(40, 106, 440, 24), "", 16, CYAN, HORIZONTAL_ALIGNMENT_LEFT)
+		upgrade_label = _label(Rect2(40, 104, 440, 22), "", 15, CYAN, HORIZONTAL_ALIGNMENT_LEFT)
 	upgrade_label.text = text
+
 
 func clear_result() -> void:
 	if overlay:
@@ -151,28 +214,31 @@ func clear_result() -> void:
 		overlay.queue_free()
 		overlay = null
 
+
 func show_result(result: String) -> void:
 	clear_result()
+	clear_callout()
+	set_telegraph("")
 	overlay = Control.new()
 	add_child(overlay)
-	overlay.size = Vector2(1280,720)
-	var panel := _box(Rect2(0,156,1280,350),Color("101624f5"))
+	overlay.size = Vector2(1280, 720)
+	var panel := _box(Rect2(0, 156, 1280, 350), Color("101624f5"))
 	panel.reparent(overlay)
 	var picking := result == "Upgrade"
 	var title := "VICTORY    /    FIGHT 01" if picking else result.to_upper()
-	var heading := _label(Rect2(0,205,1280,65),title,44,CYAN if picking or result == "Victory" else CORAL)
+	var heading := _label(Rect2(0, 205, 1280, 65), title, 44, CYAN if picking or result == "Victory" else CORAL)
 	heading.reparent(overlay)
 	var detail := "Choose one upgrade for Fight 02" if picking else "Run complete     /     R to restart"
-	var hint := _label(Rect2(0,280,1280,38),detail,22,TEXT)
+	var hint := _label(Rect2(0, 280, 1280, 38), detail, 22, TEXT)
 	hint.reparent(overlay)
 	if picking:
 		for i in 3:
 			var button := Button.new()
-			button.text = "%d     %s" % [i+1, preload("res://run.gd").UPGRADES[i]]
+			button.text = "%d     %s" % [i + 1, preload("res://run.gd").UPGRADES[i]]
 			button.add_theme_font_size_override("font_size", 22)
-			button.add_theme_stylebox_override("normal",_style(TRACK))
-			button.add_theme_stylebox_override("hover",_style(Color("325065")))
+			button.add_theme_stylebox_override("normal", _style(TRACK))
+			button.add_theme_stylebox_override("hover", _style(Color("325065")))
 			button.pressed.connect(upgraded.emit.bind(i))
 			overlay.add_child(button)
-			button.position = Vector2(196+i*300,360)
-			button.size = Vector2(284,72)
+			button.position = Vector2(196 + i * 300, 360)
+			button.size = Vector2(284, 72)
