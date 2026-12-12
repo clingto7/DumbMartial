@@ -103,6 +103,8 @@ func _input(event: InputEvent) -> void:
 func choose(index: int) -> void:
 	if phase != "DecisionWindow":
 		return
+	if Time.get_ticks_msec() >= deadline_ms:
+		index = -1
 	phase = "Execution"
 	Engine.time_scale = 1
 	beat.commit(Beat.MOVES[index] if index >= 0 else "", intent)
@@ -174,7 +176,9 @@ func flash(fighter: Node, on: bool) -> void:
 func describe() -> void:
 	var lines := PackedStringArray()
 	for hit in beat.contacts:
-		lines.append("%s %s · %s · %s −%d" % ["P1" if hit.attacker == 0 else "P2",hit.move,hit.math,hit.tier,hit.damage])
+		var loss := " −%d" % hit.damage if hit.damage else ""
+		lines.append("%s %s · %s · %s%s" % [
+			"P1" if hit.attacker == 0 else "P2", hit.move, hit.math, hit.tier, loss])
 	var a: Dictionary = beat.units[0]
 	var b: Dictionary = beat.units[1]
 	if lines.is_empty():
@@ -185,6 +189,16 @@ func describe() -> void:
 				reason = "Depth Sidestep"
 		lines.append("%s / %s · %s · No contact · No Check" % [a.move,b.move,reason])
 	elif beat.contacts.size() == 1:
-		lines.append("vs " + (b.move if beat.contacts[0].attacker == 0 else a.move))
+		var responder: Dictionary = beat.units[1 - beat.contacts[0].attacker]
+		var response: String = responder.move
+		if response in Beat.STRIKES:
+			var tick: int = Beat.STRIKES[response].tick
+			if responder.hp == 0 and tick > beat.contacts[0].tick:
+				response += " cancelled by KO"
+			elif tick > beat.elapsed:
+				response += " pending"
+			else:
+				response += " missed"
+		lines.append(response)
 	log_text = (run.upgrade + "   ·   " if run.upgrade else "") + "   |   ".join(lines) + "   ·   " + a.posture + " / " + b.posture
 	refresh()

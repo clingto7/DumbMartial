@@ -49,3 +49,13 @@ All initial design parameters are locked for Whitebox Prototype v1 implementatio
 6. **Agreed Testing Seams**:
    - **Seam 1 (Headless Deterministic Simulation)**: `GdUnit4` test suites driving Beat/Check resolution with fixed RNG seeds to verify spatial-first reach, `2d6 + Force/Agility` tiers, `Hasty Guard` timeout, Posture continuity, Arena clamping, and KO/upgrade state.
    - **Seam 2 (Live Runtime E2E)**: Godot 4.7.2 live scene execution (`GdUnit4 SceneRunner` + `godot-ai` MCP screenshots/input smoke verification) followed by a human 2-minute playtest for combat feel.
+
+## 6. Whitebox v1 playtest build
+
+Run `godot --path .` from the repository root with Godot 4.7.2. The main scene starts immediately. Choose a Move with the HUD or keys 1–6 in display order. Keys 4 and 5 select the two directions of Depth Sidestep. Press R at any time to reset the entire run.
+
+The initial Decision Window lasts 1.8 real seconds at 0.08× speed. The log shows each die plus the net Force (F) or Agility (A) modifier, including Posture and Move adjustments. A simultaneous double KO ends the run without an upgrade. Winning Fight 1 offers +2 Force, +2 Agility or +4 to Low Sweep Checks. The larger specialist bonus rewards committing to one Move. Fight 2 starts both Fighters at 100 HP with fresh positions and Stable Posture so the upgrade can be evaluated independently of prior damage. These values are initial playtest settings.
+
+Run `tools/test.sh` for headless checks and `tools/test.sh --display` for the same suite with the native renderer. Run `tools/check-scripts.sh` separately to verify tracked GDScript and UID coverage including both vendored plugins. Run the timed tests without competing editor imports or bulk script checks.
+
+For the two-minute trial, try identifying the opponent's next Move from the pose alone. Let one window expire, evade a Straight Jab, and compare the log with the physical outcome. After choosing an upgrade, check whether you can explain its effect on a Check and whether you want another fight.

@@ -86,7 +86,8 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 		_bars[i].size.x = BAR_WIDTH * hp / 100.0
 		if i == 1:
 			_bars[i].position.x = 1240 - _bars[i].size.x
-		_postures[i].text = "POSTURE    " + units[i].posture
+		_postures[i].text = "POSTURE    %s      F %d   A %d" % [
+			units[i].posture, units[i].force, units[i].agility]
 		_postures[i].add_theme_color_override("font_color", GOLD if units[i].posture == "Off-Balance" else MUTED)
 	_fight.text = "FIGHT  %02d" % fight_number
 	_beat.text = "BEAT %02d" % beat_number

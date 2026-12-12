@@ -93,7 +93,7 @@ func _check(i: int) -> Dictionary:
 		damage = roundi(damage * (.3 if guard else .65))
 	return {"attacker": i, "move": a.move, "margin": margin, "tier": tier[1],
 		"damage": damage, "posture": tier[3], "tick": elapsed,
-		"math": "%s vs %s" % [attack[1],defense[1]]}
+		"math": "F %s vs A %s" % [attack[1],defense[1]]}
 
 # Evaluate the complete tick before applying either Fighter's consequences.
 func resolve_tick(hits: Array) -> void:
