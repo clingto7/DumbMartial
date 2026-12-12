@@ -1,0 +1,136 @@
+extends CanvasLayer
+
+signal picked(index: int)
+
+const Beat = preload("res://beat.gd")
+const INK := Color("#101624")
+const TRACK := Color("#2c394f")
+const TEXT := Color("#f2f6ff")
+const MUTED := Color("#abbad2")
+const CYAN := Color("#59e6e5")
+const CORAL := Color("#ff8077")
+const GOLD := Color("#ffce78")
+const BAR_WIDTH := 500
+
+var log_label: Label
+var _health: Array[Label] = []
+var _bars: Array[ColorRect] = []
+var _postures: Array[Label] = []
+var _buttons: Array[Button] = []
+var _fight: Label
+var _beat: Label
+var _phase: Label
+var _timer: ColorRect
+
+
+func _ready() -> void:
+	_box(Rect2(0, 0, 1280, 125), INK)
+	_fighter_panel(40, "PLAYER", CYAN, false)
+	_fighter_panel(740, "OPPONENT", CORAL, true)
+	_fight = _label(Rect2(540, 20, 200, 24), "", 15, MUTED)
+	_beat = _label(Rect2(540, 42, 200, 44), "", 30, TEXT)
+
+	_box(Rect2(0, 550, 1280, 170), INK)
+	log_label = _label(Rect2(40, 556, 1200, 32), "", 18, TEXT)
+	_phase = _label(Rect2(40, 594, 180, 24), "", 15, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_box(Rect2(220, 603, 900, 6), TRACK)
+	_timer = _box(Rect2(220, 603, 900, 6), GOLD)
+	_label(Rect2(1120, 594, 120, 24), "R   RESTART", 15, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+	for i in Beat.MOVES.size():
+		_move_button(i, Beat.MOVES[i])
+
+
+func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> void:
+	var outer := HORIZONTAL_ALIGNMENT_RIGHT if mirrored else HORIZONTAL_ALIGNMENT_LEFT
+	var inner := HORIZONTAL_ALIGNMENT_LEFT if mirrored else HORIZONTAL_ALIGNMENT_RIGHT
+	_label(Rect2(x, 14, BAR_WIDTH, 34), title, 22, tint, outer)
+	_health.append(_label(Rect2(x, 14, BAR_WIDTH, 34), "", 20, TEXT, inner))
+	var track := Rect2(x, 54, BAR_WIDTH, 16)
+	_box(track, TRACK)
+	_bars.append(_box(track, tint))
+	for mark in range(1, 10):
+		_box(Rect2(x + mark * 50 - 1, 54, 2, 16), INK)
+	_postures.append(_label(Rect2(x, 77, BAR_WIDTH, 30), "", 17, MUTED, outer))
+
+
+func _move_button(index: int, move: String) -> void:
+	var button := Button.new()
+	button.text = "Sidestep " + move if move in ["Left", "Right"] else move
+	button.add_theme_font_size_override("font_size", 17)
+	button.add_theme_color_override("font_color", TEXT)
+	button.add_theme_color_override("font_disabled_color", MUTED)
+	button.add_theme_stylebox_override("normal", _style(Color("#202d42")))
+	button.add_theme_stylebox_override("hover", _style(Color("#325065")))
+	button.add_theme_stylebox_override("pressed", _style(Color("#236170")))
+	button.add_theme_stylebox_override("disabled", _style(Color("#192235")))
+	button.disabled = true
+	button.pressed.connect(picked.emit.bind(index))
+	_place(button, Rect2(40 + index * 202, 632, 190, 62))
+	_buttons.append(button)
+	var key := _label(Rect2(50 + index * 202, 647, 28, 32), str(index + 1), 18, CYAN)
+	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _style(fill: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.set_corner_radius_all(5)
+	style.content_margin_left = 38
+	return style
+
+
+func refresh(units: Array, fight_number: int, beat_number: int, log_text: String, deciding: bool) -> void:
+	for i in 2:
+		var hp: int = units[i].hp
+		_health[i].text = "%d HP" % hp
+		_bars[i].size.x = BAR_WIDTH * hp / 100.0
+		if i == 1:
+			_bars[i].position.x = 1240 - _bars[i].size.x
+		_postures[i].text = "POSTURE    " + units[i].posture
+		_postures[i].add_theme_color_override("font_color", GOLD if units[i].posture == "Off-Balance" else MUTED)
+	_fight.text = "FIGHT  %02d" % fight_number
+	_beat.text = "BEAT %02d" % beat_number
+	log_label.text = log_text
+	var font := log_label.get_theme_font("font")
+	var pixels := 18
+	while pixels > 9 and font.get_string_size(log_text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > 1200:
+		pixels -= 1
+	log_label.add_theme_font_size_override("font_size", pixels)
+	_phase.text = "DECISION WINDOW" if deciding else "RESOLVING"
+	if units[0].hp <= 0 or units[1].hp <= 0:
+		_phase.text = "FIGHT OVER"
+	_timer.visible = deciding
+	for button in _buttons:
+		button.disabled = not deciding
+
+
+func countdown(fraction: float) -> void:
+	_timer.size.x = roundf(900 * clampf(fraction, 0, 1))
+	_timer.color = CORAL if fraction < 0.25 else GOLD
+
+
+func _place(control: Control, rect: Rect2) -> void:
+	control.position = rect.position
+	control.size = rect.size
+	add_child(control)
+
+
+func _box(rect: Rect2, tint: Color) -> ColorRect:
+	var box := ColorRect.new()
+	box.color = tint
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(box, rect)
+	return box
+
+
+func _label(rect: Rect2, value: String, pixels: int, tint: Color,
+		align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_CENTER) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.clip_text = true
+	label.horizontal_alignment = align
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", pixels)
+	label.add_theme_color_override("font_color", tint)
+	_place(label, rect)
+	return label
