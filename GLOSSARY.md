@@ -1,0 +1,37 @@
+# DumbMartial Combat
+
+The tactical slow-motion unarmed martial arts combat loop and roguelike run domain of DumbMartial.
+
+## Language
+
+**Beat（拍）**:
+A single tactical combat exchange consisting of a timed Decision Window, Check resolution, and real-time physical execution until the next actionable opening.
+_Avoid_: Turn, round, frame
+
+**Decision Window（决策慢镜窗）**:
+A brief, time-limited slow-motion interval in which the player reads the opponent's Telegraph and commits to a Move before time resumes.
+_Avoid_: Full pause, bullet-time freeze, planning phase
+
+**Move（招式）**:
+A discrete unarmed martial arts action (e.g., jab, sweep, guard, sidestep) executed by a Fighter, carrying spatial reach, timing, and physical aftermath.
+_Avoid_: Card, skill, combo
+
+**Posture（姿态）**:
+A Fighter's preserved physical state of balance, facing, and momentum carried across Beats (such as Stable, Forward/Committed, or Off-Balance), governing openings and risk.
+_Avoid_: Idle reset, stance buff, status effect
+
+**Check（检定）**:
+A tabletop-style dice roll modified by a Fighter's attributes that resolves the execution quality and contact outcome of a Move once spatial reach is determined.
+_Avoid_: Hit chance, pure RNG roll, accuracy check
+
+**Telegraph（起手意图）**:
+The readable visual wind-up and spatial commitment signaling an opponent's incoming Move before the Decision Window closes.
+_Avoid_: Intent icon, enemy plan
+
+**Arena（擂台）**:
+The 2.5D combat space with both lateral and depth axes where distance, facing, sidestepping, and ring position govern Move reach.
+_Avoid_: 2D lane, map, level
+
+**Whitebox Prototype（白盒原型）**:
+A zero-art, zero-audio playable build using geometric mannequins to verify whether Beat decisions and Check outcomes feel readable, attributable, and fun.
+_Avoid_: Vertical slice, Game Jam demo

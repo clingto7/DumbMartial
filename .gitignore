@@ -1,0 +1,10 @@
+# Godot 4+ ignores
+.godot/
+*.translation
+export_presets.cfg
+exports/
+.DS_Store
+*.tmp
+*.bak
+
+# Do NOT ignore *.uid — Godot 4.4+ requires committing .uid sidecar files.
