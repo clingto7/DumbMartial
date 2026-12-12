@@ -134,3 +134,44 @@ func _label(rect: Rect2, value: String, pixels: int, tint: Color,
 	label.add_theme_color_override("font_color", tint)
 	_place(label, rect)
 	return label
+
+signal upgraded(index: int)
+var overlay: Control
+var upgrade_label: Label
+
+func set_upgrade(text: String) -> void:
+	if not upgrade_label:
+		upgrade_label = _label(Rect2(40, 106, 440, 24), "", 16, CYAN, HORIZONTAL_ALIGNMENT_LEFT)
+	upgrade_label.text = text
+
+func clear_result() -> void:
+	if overlay:
+		overlay.hide()
+		overlay.queue_free()
+		overlay = null
+
+func show_result(result: String) -> void:
+	clear_result()
+	overlay = Control.new()
+	add_child(overlay)
+	overlay.size = Vector2(1280,720)
+	var panel := _box(Rect2(0,156,1280,350),Color("101624f5"))
+	panel.reparent(overlay)
+	var picking := result == "Upgrade"
+	var title := "VICTORY    /    FIGHT 01" if picking else result.to_upper()
+	var heading := _label(Rect2(0,205,1280,65),title,44,CYAN if picking or result == "Victory" else CORAL)
+	heading.reparent(overlay)
+	var detail := "Choose one upgrade for Fight 02" if picking else "Run complete     /     R to restart"
+	var hint := _label(Rect2(0,280,1280,38),detail,22,TEXT)
+	hint.reparent(overlay)
+	if picking:
+		for i in 3:
+			var button := Button.new()
+			button.text = "%d     %s" % [i+1, preload("res://run.gd").UPGRADES[i]]
+			button.add_theme_font_size_override("font_size", 22)
+			button.add_theme_stylebox_override("normal",_style(TRACK))
+			button.add_theme_stylebox_override("hover",_style(Color("325065")))
+			button.pressed.connect(upgraded.emit.bind(i))
+			overlay.add_child(button)
+			button.position = Vector2(196+i*300,360)
+			button.size = Vector2(284,72)

@@ -2,15 +2,14 @@ extends Node3D
 
 const Beat = preload("res://beat.gd")
 const WINDOW = 1.8
-const PATTERN = [Beat.JAB, Beat.SWEEP, Beat.GUARD, Beat.STEP, Beat.JAB, "Right", Beat.SWEEP, "Left"]
-
+const Run = preload("res://run.gd")
+var run
 var fighters := []
 var hurtboxes := []
 var hitboxes := []
 var hud
 var beat
 var number := 0
-var fight := 1
 var phase := ""
 var intent := ""
 var remaining := 0.0
@@ -32,6 +31,7 @@ func _ready() -> void:
 	hud = preload("res://hud.gd").new()
 	add_child(hud)
 	hud.picked.connect(choose)
+	hud.upgraded.connect(upgrade)
 	restart()
 
 func volume(parent: Node3D, hurt: bool) -> Area3D:
@@ -54,7 +54,17 @@ func _exit_tree() -> void:
 func restart() -> void:
 	for fighter in fighters:
 		flash(fighter, false)
-	beat = Beat.new(run_seed if run_seed else randi())
+	run = Run.new(run_seed if run_seed else randi())
+	start_fight()
+
+func upgrade(index: int) -> void:
+	if run.pick(index):
+		start_fight()
+
+func start_fight() -> void:
+	hud.clear_result()
+	hud.set_upgrade(run.upgrade)
+	beat = run.beat
 	number = 0
 	hitstop = 0
 	log_text = "Read the wind-up. Pick a move before time runs out."
@@ -63,9 +73,7 @@ func restart() -> void:
 func opening() -> void:
 	beat.begin()
 	number += 1
-	intent = PATTERN[(number-1) % PATTERN.size()]
-	if beat.units[0].pos.distance_to(beat.units[1].pos) > 2.08:
-		intent = Beat.STEP
+	intent = run.telegraph(number)
 	phase = "DecisionWindow"
 	remaining = WINDOW
 	deadline_ms = Time.get_ticks_msec() + int(WINDOW * 1000)
@@ -80,14 +88,17 @@ func opening() -> void:
 	refresh()
 
 func refresh() -> void:
-	hud.refresh(beat.units, fight, number, log_text, phase == "DecisionWindow")
+	hud.refresh(beat.units, run.fight, number, log_text, phase == "DecisionWindow")
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_R:
 			restart()
 		elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
-			choose(event.keycode - KEY_1)
+			if phase == "Upgrade":
+				upgrade(event.keycode - KEY_1)
+			else:
+				choose(event.keycode - KEY_1)
 
 func choose(index: int) -> void:
 	if phase != "DecisionWindow":
@@ -143,7 +154,13 @@ func _physics_process(delta: float) -> void:
 	if hits or beat.elapsed == 27:
 		describe()
 	if beat.elapsed >= 45:
-		opening()
+		var result: String = run.outcome()
+		if result.is_empty():
+			opening()
+		else:
+			phase = result
+			refresh()
+			hud.show_result(result)
 
 func flash(fighter: Node, on: bool) -> void:
 	for mesh in fighter.find_children("*","MeshInstance3D",true,false):
@@ -169,5 +186,5 @@ func describe() -> void:
 		lines.append("%s / %s · %s · No contact · No Check" % [a.move,b.move,reason])
 	elif beat.contacts.size() == 1:
 		lines.append("vs " + (b.move if beat.contacts[0].attacker == 0 else a.move))
-	log_text = "   |   ".join(lines) + "   ·   " + a.posture + " / " + b.posture
+	log_text = (run.upgrade + "   ·   " if run.upgrade else "") + "   |   ".join(lines) + "   ·   " + a.posture + " / " + b.posture
 	refresh()
