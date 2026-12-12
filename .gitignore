@@ -8,3 +8,4 @@ exports/
 *.bak
 
 # Do NOT ignore *.uid — Godot 4.4+ requires committing .uid sidecar files.
+/reports/
