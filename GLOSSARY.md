@@ -13,7 +13,7 @@ A brief, time-limited slow-motion interval in which the player reads the opponen
 _Avoid_: Full pause, bullet-time freeze, planning phase
 
 **Move（招式）**:
-A discrete unarmed martial arts action (e.g., jab, sweep, guard, sidestep) executed by a Fighter, carrying spatial reach, timing, and physical aftermath.
+A discrete unarmed martial arts action (e.g., jab, sweep, guard, sidestep, step-in) executed by a Fighter, carrying spatial reach, timing, and physical aftermath.
 _Avoid_: Card, skill, combo
 
 **Posture（姿态）**:
@@ -25,12 +25,28 @@ A tabletop-style dice roll modified by a Fighter's attributes that resolves the 
 _Avoid_: Hit chance, pure RNG roll, accuracy check
 
 **Telegraph（起手意图）**:
-The readable visual wind-up and spatial commitment signaling an opponent's incoming Move before the Decision Window closes.
-_Avoid_: Intent icon, enemy plan
+The open-hand, readable visual wind-up and spatial commitment signaling an opponent's incoming Move prior to and during the Decision Window.
+_Avoid_: Hidden intent, intent icon, enemy plan
 
 **Arena（擂台）**:
-The 2.5D combat space with both lateral and depth axes where distance, facing, sidestepping, and ring position govern Move reach.
+The enclosed rectangular 2.5D combat space with both lateral and depth axes (no ring-out), where distance, sidestepping, wall pressure, and automatic Beat-onset facing alignment govern Move reach.
 _Avoid_: 2D lane, map, level
+
+**Force（力道）**:
+Fighter attribute governing strike impact and guard-breaking power in Checks.
+_Avoid_: Strength, ATK, damage stat
+
+**Agility（身法）**:
+Fighter attribute governing evasive timing, sidestep precision, and balance recovery in Checks.
+_Avoid_: Dexterity, speed, dodge stat
+
+**Hasty Guard（仓促抱架）**:
+Automatic defensive fallback Move executed when a Decision Window expires before player input, absorbing impact at the cost of Posture loss.
+_Avoid_: Idle timeout, skipped turn, auto-block
+
+**Aftermath Tier（接触后果档位）**:
+One of four discrete physical outcomes resolved by a Check once spatial contact occurs: Guard Break（大胜破防）, Clean Hit（正常命中）, Graze/Exchange（擦伤换势）, or Parried Off-Balance（被架开失衡）.
+_Avoid_: Crit tier, damage multiplier, hit grade
 
 **Whitebox Prototype（白盒原型）**:
 A zero-art, zero-audio playable build using geometric mannequins to verify whether Beat decisions and Check outcomes feel readable, attributable, and fun.
