@@ -1,12 +1,56 @@
 extends RefCounted
 
 const Beat = preload("res://beat.gd")
+const EnemyAi = preload("res://enemy_ai.gd")
+const Relics = preload("res://relics.gd")
+
 const UPGRADES := ["+2 Force", "+2 Agility", "+4 Low Sweep"]
 const PROFILES := [
-	{"name": "NOVICE BRAWLER", "force": 3, "agility": 3, "pattern": [Beat.JAB, Beat.SWEEP, Beat.GUARD, Beat.STEP, Beat.JAB, "Right", Beat.SWEEP, "Left"]},
-	{"name": "IRON GUARD", "force": 5, "agility": 4, "pattern": [Beat.SWEEP, Beat.JAB, "Left", Beat.JAB, Beat.GUARD, Beat.SWEEP, Beat.STEP]},
-	{"name": "IRON MASTER", "force": 6, "agility": 5, "pattern": [Beat.CROSS, Beat.HOOK, Beat.SLIDE, Beat.RUSH, Beat.ROLL, Beat.SWEEP, Beat.GUARD]},
-	{"name": "GRAND CHAMPION", "force": 7, "agility": 6, "pattern": [Beat.HOOK, Beat.SLIDE, Beat.CROSS, Beat.ROLL, Beat.RUSH, Beat.JAB, Beat.SWEEP]},
+	{
+		"name": "NOVICE BRAWLER",
+		"force": 3,
+		"agility": 3,
+		"ai_style": "fixed",
+		"relics": [],
+		"visual": {"scale": 1.0, "body": Color("d6c4ba"), "accent": Color("e0533c")},
+		"pattern": [Beat.JAB, Beat.SWEEP, Beat.GUARD, Beat.STEP, Beat.JAB, "Right", Beat.SWEEP, "Left"],
+	},
+	{
+		"name": "IRON GUARD",
+		"force": 5,
+		"agility": 4,
+		"ai_style": "fixed",
+		"relics": [],
+		"visual": {"scale": 1.05, "body": Color("c8c0ba"), "accent": Color("e86f38")},
+		"pattern": [Beat.SWEEP, Beat.JAB, "Left", Beat.JAB, Beat.GUARD, Beat.SWEEP, Beat.STEP],
+	},
+	{
+		"name": "IRON MASTER",
+		"force": 6,
+		"agility": 5,
+		"ai_style": "pressure",
+		"relics": ["corner_crusher"],
+		"visual": {"scale": 1.12, "body": Color("ccb6b0"), "accent": Color("e33b44")},
+		"pattern": [Beat.CROSS, Beat.HOOK, Beat.SLIDE, Beat.RUSH, Beat.ROLL, Beat.SWEEP, Beat.GUARD],
+	},
+	{
+		"name": "SHADOW DANCER",
+		"force": 6,
+		"agility": 6,
+		"ai_style": "evasive",
+		"relics": ["flow_state"],
+		"visual": {"scale": 0.94, "body": Color("b8c4d8"), "accent": Color("48a8f0")},
+		"pattern": [Beat.SLIDE, Beat.HOOK, Beat.ROLL, Beat.CROSS, Beat.JAB, "Left", Beat.SLIDE],
+	},
+	{
+		"name": "GRAND CHAMPION",
+		"force": 7,
+		"agility": 6,
+		"ai_style": "adaptive",
+		"relics": ["loaded_bones", "drunken_stance"],
+		"visual": {"scale": 1.16, "body": Color("2a3140"), "accent": Color("f5b942")},
+		"pattern": [Beat.HOOK, Beat.SLIDE, Beat.CROSS, Beat.ROLL, Beat.RUSH, Beat.JAB, Beat.SWEEP],
+	},
 ]
 
 const DRAFT_POOL := [
@@ -23,6 +67,8 @@ var result := ""
 var beat
 var initial_seed: int
 var deck_rng := RandomNumberGenerator.new()
+var relic_rng := RandomNumberGenerator.new()
+var ai_rng := RandomNumberGenerator.new()
 
 var deck_mode := false
 var gauntlet := false
@@ -30,18 +76,23 @@ var player_force := 3
 var player_agility := 3
 var player_bonus := 0
 var player_move_bonuses := {}
+var player_relics: Array[String] = []
 var slots: Array[String] = []
 var deck: Array[String] = []
 var draw_pile: Array[String] = []
 var discard_pile: Array[String] = []
 var hand: Array[String] = []
 var draft_offers: Array[Dictionary] = []
+var relic_offers: Array[Dictionary] = []
+var move_history: Array[String] = []
 
 
 func _init(seed_value: int, use_deck_mode: bool = false) -> void:
 	initial_seed = seed_value
 	deck_mode = use_deck_mode
 	deck_rng.seed = seed_value + 1000
+	relic_rng.seed = seed_value + 2000
+	ai_rng.seed = seed_value + 3000
 	reset_loadout()
 	start_fight()
 
@@ -51,6 +102,8 @@ func reset_loadout() -> void:
 	player_agility = 3
 	player_bonus = 0
 	player_move_bonuses = {}
+	player_relics.clear()
+	move_history.clear()
 	slots.clear()
 	for m in Beat.MOVES:
 		slots.append(m)
@@ -104,15 +157,22 @@ func start_fight() -> void:
 	player.agility = player_agility
 	player.bonus = player_bonus
 	player.move_bonuses = player_move_bonuses.duplicate()
+	player.relics = player_relics.duplicate()
 
-	var profile: Dictionary = PROFILES[mini(fight - 1, PROFILES.size() - 1)]
+	var profile := current_profile()
 	var enemy: Dictionary = beat.units[1]
 	enemy.force = profile.force
 	enemy.agility = profile.agility
+	enemy.relics = profile.get("relics", []).duplicate()
 	result = ""
 	_refresh_draft_offers()
+	_refresh_relic_offers()
 	_reset_piles()
 	deal_hand()
+
+
+func current_profile() -> Dictionary:
+	return PROFILES[mini(fight - 1, PROFILES.size() - 1)]
 
 
 func _refresh_draft_offers() -> void:
@@ -132,24 +192,41 @@ func _refresh_draft_offers() -> void:
 	draft_offers = combined.slice(0, 3)
 
 
+func _refresh_relic_offers() -> void:
+	var pool: Array[String] = []
+	for id in Relics.ALL_IDS:
+		if not id in player_relics:
+			pool.append(id)
+	if pool.is_empty():
+		pool = Relics.ALL_IDS.duplicate()
+	for i in range(pool.size() - 1, 0, -1):
+		var j := relic_rng.randi_range(0, i)
+		var tmp := pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
+	relic_offers.clear()
+	for id in pool.slice(0, 2):
+		relic_offers.append(Relics.CATALOG[id])
+
+
 func enemy_name() -> String:
-	var profile: Dictionary = PROFILES[mini(fight - 1, PROFILES.size() - 1)]
-	return str(profile.get("name", "OPPONENT"))
+	return str(current_profile().get("name", "OPPONENT"))
+
+
+func record_player_move(move_name: String) -> void:
+	if not move_name.is_empty():
+		move_history.append(move_name)
 
 
 func telegraph(number: int) -> String:
-	if beat.units[0].pos.distance_to(beat.units[1].pos) > 2.08:
-		return Beat.STEP
-	var profile: Dictionary = PROFILES[mini(fight - 1, PROFILES.size() - 1)]
-	var pattern: Array = profile.pattern
-	return pattern[(number - 1) % pattern.size()]
+	return EnemyAi.pick_telegraph(current_profile(), number, beat, move_history, ai_rng)
 
 
 func outcome() -> String:
 	if beat.units[0].hp == 0:
 		result = "Double KO" if beat.units[1].hp == 0 else "Defeat"
 	elif beat.units[1].hp == 0:
-		if fight == 2 and not gauntlet:
+		if (fight == 2 and not gauntlet) or fight >= PROFILES.size():
 			result = "Victory"
 		else:
 			result = "Upgrade"
@@ -157,7 +234,7 @@ func outcome() -> String:
 
 
 func continue_gauntlet() -> bool:
-	if result != "Victory":
+	if result != "Victory" or fight >= PROFILES.size():
 		return false
 	gauntlet = true
 	fight += 1
@@ -165,8 +242,21 @@ func continue_gauntlet() -> bool:
 	return true
 
 
+func special_option_label() -> String:
+	if deck_mode and deck.size() > 5:
+		return "Prune %s (%d -> %d)" % [_prune_candidate(), deck.size(), deck.size() - 1]
+	return "Meditate (+1 Force · +1 Agility)"
+
+
+func _prune_candidate() -> String:
+	for candidate in [Beat.JAB, Beat.GUARD, Beat.STEP, Beat.SWEEP]:
+		if candidate in deck:
+			return candidate
+	return deck[0] if not deck.is_empty() else Beat.JAB
+
+
 func pick(index: int) -> bool:
-	if result != "Upgrade" or index < 0 or index >= 6:
+	if result != "Upgrade" or index < 0 or index >= 9:
 		return false
 	if index < 3:
 		upgrade = UPGRADES[index]
@@ -177,7 +267,7 @@ func pick(index: int) -> bool:
 				player_agility += 2
 			2:
 				player_bonus += 4
-	else:
+	elif index < 6:
 		var offer: Dictionary = draft_offers[index - 3]
 		var move_name: String = offer.move
 		var slot_idx: int = int(offer.slot)
@@ -186,12 +276,28 @@ func pick(index: int) -> bool:
 			upgrade = "+2 %s" % move_name
 		else:
 			slots[slot_idx] = move_name
-			if not move_name in deck:
-				deck.append(move_name)
-			else:
-				deck.append(move_name)
+			deck.append(move_name)
 			upgrade = "Drafted %s" % move_name
-		_reset_piles()
+	elif index < 8:
+		var r_idx := index - 6
+		if r_idx >= relic_offers.size():
+			return false
+		var relic: Dictionary = relic_offers[r_idx]
+		var rid: String = str(relic.id)
+		if not rid in player_relics:
+			player_relics.append(rid)
+		upgrade = "Relic: %s" % relic.name
+	else:
+		if deck_mode and deck.size() > 5:
+			var removed := _prune_candidate()
+			var pos := deck.find(removed)
+			if pos >= 0:
+				deck.remove_at(pos)
+			upgrade = "Pruned %s" % removed
+		else:
+			player_force += 1
+			player_agility += 1
+			upgrade = "Meditate (+1F/+1A)"
 	fight += 1
 	start_fight()
 	return true

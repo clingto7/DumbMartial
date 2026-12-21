@@ -6,6 +6,9 @@ var camera: Camera3D
 var telegraph_node := Node3D.new()
 var telegraph_mesh := MeshInstance3D.new()
 var telegraph_mat := StandardMaterial3D.new()
+var preview_node := Node3D.new()
+var preview_mesh := MeshInstance3D.new()
+var preview_mat := StandardMaterial3D.new()
 var posture_rings: Array[MeshInstance3D] = []
 var posture_mats: Array[StandardMaterial3D] = []
 var impact_root := Node3D.new()
@@ -14,6 +17,9 @@ var impact_rays: Array[MeshInstance3D] = []
 var impact_mat := StandardMaterial3D.new()
 var impact_timer := 0.0
 var impact_duration := 0.20
+var _cam_punch := Vector3.ZERO
+var _cam_roll := 0.0
+var _fov_kick := 0.0
 
 
 func block(at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
@@ -81,22 +87,31 @@ func _ready() -> void:
 		ring_seg.rotation.y = angle
 
 	_setup_telegraph_corridor()
+	_setup_player_preview()
 	_setup_posture_rings()
 	_setup_impact_burst()
 
 
-func _setup_telegraph_corridor() -> void:
-	add_child(telegraph_node)
-	telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	telegraph_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	telegraph_mat.albedo_color = Color(1.0, 0.28, 0.24, 0.36)
+func _setup_zone(node: Node3D, mesh: MeshInstance3D, mat: StandardMaterial3D, color: Color) -> void:
+	add_child(node)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = color
 	var box := BoxMesh.new()
 	box.size = Vector3(1.0, 0.012, 1.0)
-	box.material = telegraph_mat
-	telegraph_mesh.mesh = box
-	telegraph_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	telegraph_node.add_child(telegraph_mesh)
-	telegraph_node.visible = false
+	box.material = mat
+	mesh.mesh = box
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mesh)
+	node.visible = false
+
+
+func _setup_telegraph_corridor() -> void:
+	_setup_zone(telegraph_node, telegraph_mesh, telegraph_mat, Color(1.0, 0.28, 0.24, 0.36))
+
+
+func _setup_player_preview() -> void:
+	_setup_zone(preview_node, preview_mesh, preview_mat, Color(0.22, 0.92, 0.88, 0.36))
 
 
 func _setup_posture_rings() -> void:
@@ -146,19 +161,35 @@ func _setup_impact_burst() -> void:
 	impact_root.visible = false
 
 
+func _apply_zone_shape(node: Node3D, mesh: MeshInstance3D, origin: Vector2, facing: Vector2, move_name: String, y_height: float) -> void:
+	node.position = Vector3(origin.x, y_height, origin.y)
+	node.rotation.y = atan2(-facing.x, -facing.y)
+	if move_name in Beat.STRIKES:
+		var s: Dictionary = Beat.STRIKES[move_name]
+		var reach: float = s.reach
+		var w: float = s.width * 2.0
+		mesh.scale = Vector3(w, 1.0, reach)
+		mesh.position = Vector3(0.0, 0.0, -reach * 0.5)
+	elif move_name == Beat.STEP:
+		mesh.scale = Vector3(0.75, 1.0, 1.15)
+		mesh.position = Vector3(0.0, 0.0, -0.58)
+	elif move_name in ["Left", "Right", Beat.ROLL]:
+		var dir := (-1.0 if origin.y >= 0.0 else 1.0) if move_name == Beat.ROLL else (-1.0 if move_name == "Left" else 1.0)
+		mesh.scale = Vector3(0.65 if move_name == Beat.ROLL else 0.55, 1.0, 1.15 if move_name == Beat.ROLL else 0.95)
+		mesh.position = Vector3(0.0, 0.0, dir * 0.55)
+		node.rotation.y = 0.0
+	else:
+		mesh.scale = Vector3(0.95, 1.0, 0.95)
+		mesh.position = Vector3.ZERO
+
+
 func set_telegraph(origin: Vector2, facing: Vector2, intent: String, active: bool) -> void:
 	if not active or intent == "":
 		telegraph_node.visible = false
 		return
 	telegraph_node.visible = true
-	telegraph_node.position = Vector3(origin.x, 0.016, origin.y)
-	telegraph_node.rotation.y = atan2(-facing.x, -facing.y)
+	_apply_zone_shape(telegraph_node, telegraph_mesh, origin, facing, intent, 0.016)
 	if intent in Beat.STRIKES:
-		var s: Dictionary = Beat.STRIKES[intent]
-		var reach: float = s.reach
-		var w: float = s.width * 2.0
-		telegraph_mesh.scale = Vector3(w, 1.0, reach)
-		telegraph_mesh.position = Vector3(0.0, 0.0, -reach * 0.5)
 		match intent:
 			Beat.CROSS:
 				telegraph_mat.albedo_color = Color(1.0, 0.14, 0.22, 0.48)
@@ -173,19 +204,25 @@ func set_telegraph(origin: Vector2, facing: Vector2, intent: String, active: boo
 			_:
 				telegraph_mat.albedo_color = Color(1.0, 0.25, 0.20, 0.42)
 	elif intent == Beat.STEP:
-		telegraph_mesh.scale = Vector3(0.75, 1.0, 1.15)
-		telegraph_mesh.position = Vector3(0.0, 0.0, -0.58)
 		telegraph_mat.albedo_color = Color(0.95, 0.85, 0.25, 0.30)
 	elif intent in ["Left", "Right", Beat.ROLL]:
-		var dir := (-1.0 if origin.y >= 0.0 else 1.0) if intent == Beat.ROLL else (-1.0 if intent == "Left" else 1.0)
-		telegraph_mesh.scale = Vector3(0.65 if intent == Beat.ROLL else 0.55, 1.0, 1.15 if intent == Beat.ROLL else 0.95)
-		telegraph_mesh.position = Vector3(0.0, 0.0, dir * 0.55)
-		telegraph_node.rotation.y = 0.0
 		telegraph_mat.albedo_color = Color(0.26, 0.92, 0.88, 0.36)
 	else:
-		telegraph_mesh.scale = Vector3(0.95, 1.0, 0.95)
-		telegraph_mesh.position = Vector3.ZERO
 		telegraph_mat.albedo_color = Color(0.35, 0.78, 1.0, 0.30)
+
+
+func set_player_preview(origin: Vector2, facing: Vector2, move_name: String, active: bool) -> void:
+	if not active or move_name == "":
+		preview_node.visible = false
+		return
+	preview_node.visible = true
+	_apply_zone_shape(preview_node, preview_mesh, origin, facing, move_name, 0.014)
+	if move_name in Beat.STRIKES or move_name in ["Left", "Right", Beat.ROLL]:
+		preview_mat.albedo_color = Color(0.22, 0.92, 0.88, 0.36)
+	elif move_name == Beat.STEP:
+		preview_mat.albedo_color = Color(0.22, 0.92, 0.88, 0.30)
+	else:
+		preview_mat.albedo_color = Color(0.22, 0.92, 0.88, 0.28)
 
 
 func set_postures(units: Array) -> void:
@@ -233,11 +270,24 @@ func step_vfx(delta: float) -> void:
 	impact_mat.albedo_color.a = clampf(1.0 - t, 0.0, 1.0)
 
 
+func punch_camera(dir: Vector3, strength: float, fov_kick: float = 0.0, roll_deg: float = 0.0) -> void:
+	if dir.length_squared() > 0.0001 and not is_zero_approx(strength):
+		_cam_punch = (_cam_punch + dir.normalized() * strength).limit_length(1.2)
+	_fov_kick = clampf(_fov_kick + fov_kick, -10.0, 10.0)
+	_cam_roll = clampf(_cam_roll + roll_deg, -12.0, 12.0)
+
+
+func reset_camera() -> void:
+	_cam_punch = Vector3.ZERO
+	_cam_roll = 0.0
+	_fov_kick = 0.0
+
+
 func frame_fighters(p0: Vector3, p1: Vector3, deciding: bool, shake: float, delta: float) -> void:
 	var mid := (p0 + p1) * 0.5
 	var sep := p0.distance_to(p1)
 	var dist := clampf(sep * 1.45 + 3.6, 5.2, 8.0)
-	var target_fov := 27.5 if deciding else 30.5
+	var target_fov := (27.5 if deciding else 30.5) + _fov_kick
 	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 8.0, 0.0, 1.0))
 
 	var target_pos := Vector3(
@@ -250,5 +300,10 @@ func frame_fighters(p0: Vector3, p1: Vector3, deciding: bool, shake: float, delt
 	var base_pos := camera.position.lerp(target_pos, smooth)
 	if shake > 0.001:
 		base_pos += Vector3(randf_range(-shake, shake), randf_range(-shake, shake) * 0.8, 0.0)
-	camera.position = base_pos
+	camera.position = base_pos + _cam_punch
 	camera.look_at(look_target)
+	camera.rotation.z += deg_to_rad(_cam_roll)
+
+	_cam_punch = _cam_punch.lerp(Vector3.ZERO, clampf(delta * 10.0, 0.0, 1.0))
+	_fov_kick = lerpf(_fov_kick, 0.0, clampf(delta * 6.0, 0.0, 1.0))
+	_cam_roll = lerpf(_cam_roll, 0.0, clampf(delta * 10.0, 0.0, 1.0))

@@ -1,10 +1,15 @@
 extends Node3D
 
 const Beat = preload("res://beat.gd")
+const Relics = preload("res://relics.gd")
+const Replay = preload("res://replay.gd")
 const Run = preload("res://run.gd")
 const WINDOW = 1.8
 
 var arena
+var sfx
+var pixel_stage
+var replay
 var run
 var fighters := []
 var hurtboxes := []
@@ -13,10 +18,14 @@ var hud
 var beat
 var number := 0
 var phase := ""
+var saved_result := ""
 var intent := ""
 var remaining := 0.0
 var deadline_ms := 0
 var hitstop := 0.0
+var hitstop_max := 0.0
+var shake_target := -1
+var shake_dir := Vector3.ZERO
 var cam_shake := 0.0
 var last_msec := 0
 var reactions := ["", ""]
@@ -28,6 +37,13 @@ var deck_mode := false
 func _ready() -> void:
 	arena = preload("res://arena.gd").new()
 	add_child(arena)
+	sfx = preload("res://sfx.gd").new()
+	add_child(sfx)
+	pixel_stage = preload("res://pixel_stage.gd").new()
+	add_child(pixel_stage)
+	pixel_stage.attach(arena.camera)
+	replay = Replay.new()
+
 	for i in 2:
 		var fighter := preload("res://fighter.gd").new()
 		add_child(fighter)
@@ -35,12 +51,18 @@ func _ready() -> void:
 		fighters.append(fighter)
 		hurtboxes.append(volume(fighter, true))
 		hitboxes.append(volume(fighter, false))
+
 	hud = preload("res://hud.gd").new()
 	add_child(hud)
 	hud.picked.connect(choose)
 	hud.upgraded.connect(upgrade)
 	hud.deck_toggled.connect(toggle_deck_mode)
+	hud.pixel_toggled.connect(toggle_pixel_mode)
+	hud.mute_toggled.connect(toggle_mute_mode)
+	hud.replay_requested.connect(start_replay)
 	hud.gauntlet_requested.connect(enter_gauntlet)
+	hud.move_hovered.connect(_on_move_hovered)
+	hud.set_stage_toggles(pixel_stage.enabled, sfx.muted)
 	last_msec = Time.get_ticks_msec()
 	restart()
 
@@ -61,45 +83,112 @@ func volume(parent: Node3D, hurt: bool) -> Area3D:
 
 
 func _exit_tree() -> void:
-	Engine.time_scale = 1
+	Engine.time_scale = 1.0
 
 
 func toggle_deck_mode() -> void:
+	sfx.play("ui_click")
 	deck_mode = not deck_mode
 	restart()
 
 
+func toggle_pixel_mode() -> void:
+	var on: bool = pixel_stage.toggle()
+	hud.set_stage_toggles(on, sfx.muted)
+	sfx.play("ui_click")
+
+
+func toggle_mute_mode() -> void:
+	var muted: bool = sfx.toggle_mute()
+	hud.set_stage_toggles(pixel_stage.enabled, muted)
+
+
 func enter_gauntlet() -> void:
 	if run and run.continue_gauntlet():
+		sfx.play("ui_click")
 		start_fight()
+
+
+func start_replay() -> void:
+	if not replay.start_playback():
+		return
+	saved_result = phase
+	phase = "Replay"
+	Engine.time_scale = 1.0
+	pixel_stage.set_slowmo(0.0)
+	sfx.set_slowmo(false)
+	hud.clear_result()
+	hud.clear_callout()
+	hud.clear_dice_burst()
+	hud.set_telegraph("")
+	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
+	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
+
+
+func _stop_replay() -> void:
+	replay.stop_playback()
+	phase = saved_result
+	for fighter in fighters:
+		fighter.visual_offset = Vector3.ZERO
+		fighter.set_flash(false)
+	refresh()
+	_show_current_result()
+
+
+func _show_current_result() -> void:
+	hud.show_result(
+		phase,
+		run.draft_offers,
+		run.fight,
+		run.relic_offers,
+		run.special_option_label(),
+		replay.has_frames(),
+		phase == "Victory" and run.fight < Run.PROFILES.size()
+	)
 
 
 func restart() -> void:
 	cam_shake = 0.0
+	hitstop = 0.0
+	hitstop_max = 0.0
+	shake_target = -1
+	saved_result = ""
+	arena.reset_camera()
 	arena.impact_timer = 0.0
 	arena.impact_root.visible = false
+	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	for fighter in fighters:
 		fighter.visual_offset = Vector3.ZERO
-		flash(fighter, false)
+		fighter.set_flash(false)
+	fighters[0].apply_profile({"scale": 1.0, "body": Color("dce4ea"), "accent": Color("1dbdb0")})
 	hud.clear_callout()
+	hud.clear_dice_burst()
 	run = Run.new(run_seed if run_seed else randi(), deck_mode)
 	start_fight()
 
 
 func upgrade(index: int) -> void:
 	if run.pick(index):
+		sfx.play("ui_click")
 		start_fight()
 
 
 func start_fight() -> void:
 	hud.clear_result()
 	hud.clear_callout()
+	hud.clear_dice_burst()
 	hud.set_upgrade(run.upgrade)
+	replay.clear()
 	beat = run.beat
+	var profile: Dictionary = run.current_profile()
+	fighters[1].apply_profile(profile.get("visual", {}))
 	number = 0
 	hitstop = 0.0
+	hitstop_max = 0.0
+	shake_target = -1
 	cam_shake = 0.0
 	log_text = "Read the wind-up. Pick a move before time runs out."
+	sfx.set_pulse(true)
 	opening()
 
 
@@ -118,10 +207,14 @@ func opening() -> void:
 	intent = run.telegraph(number)
 	phase = "DecisionWindow"
 	remaining = WINDOW
-	deadline_ms = Time.get_ticks_msec() + int(WINDOW * 1000)
 	reactions = ["", ""]
+	shake_target = -1
 	Engine.time_scale = 0.08
+	pixel_stage.set_slowmo(1.0)
+	sfx.set_slowmo(true)
+	sfx.play("slowmo_dive", 1.0, -7.0)
 	_reset_hurtboxes()
+	replay.begin_beat(beat.units)
 	for i in 2:
 		var u: Dictionary = beat.units[i]
 		fighters[i].visual_offset = Vector3.ZERO
@@ -129,16 +222,57 @@ func opening() -> void:
 		fighters[i].rotation.y = atan2(-u.facing.x, -u.facing.y)
 		fighters[i].pose("" if i == 0 else intent, u.posture, 0.0, "")
 	arena.set_telegraph(beat.units[1].pos, beat.units[1].facing, intent, true)
+	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_postures(beat.units)
 	hud.clear_callout()
+	hud.clear_dice_burst()
 	hud.set_telegraph(intent)
 	hud.countdown(1.0)
 	refresh()
+	deadline_ms = Time.get_ticks_msec() + int(WINDOW * 1000)
 
 
 func refresh() -> void:
-	hud.set_moves(run.hand, run.deck_mode, run.draw_pile.size(), run.discard_pile.size(), run.enemy_name())
-	hud.refresh(beat.units, run.fight, number, log_text, phase == "DecisionWindow")
+	hud.set_moves(run.hand, run.deck_mode, run.draw_pile.size(), run.discard_pile.size(), run.enemy_name(), beat.units)
+	hud.refresh(beat.units, run.fight, number, log_text, phase == "DecisionWindow", phase == "Replay")
+
+
+func _on_move_hovered(index: int) -> void:
+	if phase != "DecisionWindow" or index < 0 or index >= run.hand.size():
+		arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
+		hud.set_hover_preview("", Color("#59e6e5"))
+		return
+	var move_name := str(run.hand[index])
+	var p0: Dictionary = beat.units[0]
+	var p1: Dictionary = beat.units[1]
+	arena.set_player_preview(p0.pos, p0.facing, move_name, true)
+	var verdict := _predict_hover_verdict(move_name, p0, p1)
+	hud.set_hover_preview(verdict[0], verdict[1])
+
+
+func _predict_hover_verdict(move_name: String, p0: Dictionary, p1: Dictionary) -> Array:
+	if move_name in ["Left", "Right", Beat.ROLL]:
+		if intent in [Beat.HOOK]:
+			return ["WARNING: %s CATCHES LATERAL EVASION!" % intent.to_upper(), Color("#ff8077")]
+		if intent in Beat.STRIKES:
+			return ["EVADES %s  ·  NO CHECK" % intent.to_upper(), Color("#59e6e5")]
+		return ["REPOSITION  ·  POSTURE -> STABLE", Color("#abbad2")]
+	if move_name == Beat.SLIDE and intent in [Beat.JAB, Beat.CROSS]:
+		var extra := "  ·  SHADOW DUCK +4F!" if "shadow_duck" in p0.get("relics", []) else ""
+		return ["DUCKS HIGH %s  ·  LOW COUNTER%s" % [intent.to_upper(), extra], Color("#59e6e5")]
+	if move_name in Beat.STRIKES:
+		var reach: float = Beat.STRIKES[move_name].reach
+		var dist: float = p0.pos.distance_to(p1.pos)
+		var emp := " [RELIC+]" if Relics.is_empowered(p0, p1, move_name, Beat.STRIKES) else ""
+		if dist <= reach or move_name in [Beat.RUSH, Beat.SLIDE]:
+			return ["IN RANGE: 2d6+F (%d) vs A (%d)%s" % [p0.force, p1.agility, emp], Color("#ffce78")]
+		return ["OUT OF REACH (DIST %.1f > %.1f)" % [dist, reach], Color("#abbad2")]
+	if move_name == Beat.GUARD:
+		var mod := "+3 DEF (0.3x DMG)"
+		if "iron_root" in p0.get("relics", []):
+			mod = "IRON ROOT: PARRY = 12 DMG"
+		return ["GUARD: %s" % mod, Color("#59e6e5")]
+	return ["CLOSE IN · COMMIT FORWARD", Color("#ffae57")]
 
 
 func _input(event: InputEvent) -> void:
@@ -147,12 +281,21 @@ func _input(event: InputEvent) -> void:
 			restart()
 		elif event.keycode == KEY_D:
 			toggle_deck_mode()
+		elif event.keycode == KEY_P:
+			toggle_pixel_mode()
+		elif event.keycode == KEY_M:
+			toggle_mute_mode()
+		elif event.keycode == KEY_SPACE:
+			if phase == "Replay":
+				_stop_replay()
+			elif phase in ["Upgrade", "Victory", "Defeat", "Double KO"] and replay.has_frames():
+				start_replay()
 		elif event.keycode == KEY_N and phase == "Victory":
 			enter_gauntlet()
-		elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
+		elif event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			if phase == "Upgrade":
 				upgrade(event.keycode - KEY_1)
-			else:
+			elif event.keycode <= KEY_6:
 				choose(event.keycode - KEY_1)
 
 
@@ -163,10 +306,17 @@ func choose(index: int) -> void:
 		index = -1
 	phase = "Execution"
 	Engine.time_scale = 1.0
+	pixel_stage.set_slowmo(0.0)
+	sfx.set_slowmo(false)
+
 	var picked_move := ""
 	if index >= 0 and index < run.hand.size():
 		picked_move = run.hand[index]
+	run.record_player_move(picked_move)
 	beat.commit(picked_move, intent)
+	replay.set_moves(beat.units[0].move, beat.units[1].move)
+	_play_move_whoosh(beat.units[0].move)
+
 	_reset_hurtboxes()
 	for i in 2:
 		var move: String = beat.units[i].move
@@ -183,10 +333,18 @@ func choose(index: int) -> void:
 			hitboxes[i].position = Vector3(0, hit_y, -length / 2.0)
 			hitboxes[i].get_child(0).shape.size = Vector3(2.0 * (s.width - 0.2), hit_h, length)
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
+	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_postures(beat.units)
 	hud.set_telegraph("")
 	hud.countdown(0.0)
 	refresh()
+
+
+func _play_move_whoosh(move_name: String) -> void:
+	if move_name in [Beat.JAB, Beat.CROSS, Beat.HOOK]:
+		sfx.play("whoosh_high", 1.0, -7.0)
+	elif move_name in [Beat.SWEEP, Beat.SLIDE, Beat.ROLL, Beat.RUSH, "Left", "Right"]:
+		sfx.play("whoosh_low", 1.0, -7.0)
 
 
 func _process(_delta: float) -> void:
@@ -195,13 +353,40 @@ func _process(_delta: float) -> void:
 	last_msec = now
 	cam_shake = maxf(0.0, cam_shake - wall_dt * 1.35)
 	arena.step_vfx(wall_dt)
-	for fighter in fighters:
-		fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 14.0, 0.0, 1.0))
+	hud.step_fx(wall_dt)
+	if hitstop <= 0.0:
+		for fighter in fighters:
+			fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 14.0, 0.0, 1.0))
 	if fighters.size() == 2:
 		arena.frame_fighters(fighters[0].position, fighters[1].position, phase == "DecisionWindow", cam_shake, wall_dt)
 
 
+func _step_replay() -> void:
+	var frame: Dictionary = replay.step_playback()
+	if not frame.get("active", false):
+		_stop_replay()
+		return
+	var pos: Array = frame.pos
+	var facing: Array = frame.facing
+	var moves: Array = frame.moves
+	var postures: Array = frame.postures
+	var reacts: Array = frame.reactions
+	for i in 2:
+		fighters[i].position = Vector3(pos[i].x, 0, pos[i].y)
+		fighters[i].rotation.y = atan2(-facing[i].x, -facing[i].y)
+		fighters[i].pose(moves[i], postures[i], float(frame.tick), reacts[i])
+		fighters[i].set_flash(false)
+	for hit_ev in frame.hits:
+		arena.trigger_impact(hit_ev.contact_pt, hit_ev.tier)
+		arena.punch_camera(hit_ev.push_dir, hit_ev.push_mag * 0.6, -2.5 if hit_ev.tier == "Guard Break" else 0.0)
+		_play_tier_sfx(hit_ev.tier, hit_ev.ko)
+	hud.refresh(beat.units, run.fight, int(frame.beat_idx) + 1, "FULL-SPEED REPLAY  ·  BEAT %d/%d  ·  [SPACE] EXIT" % [int(frame.beat_idx) + 1, int(frame.beat_total)], false, true)
+
+
 func _physics_process(delta: float) -> void:
+	if phase == "Replay":
+		_step_replay()
+		return
 	if phase == "DecisionWindow":
 		remaining = (deadline_ms - Time.get_ticks_msec()) / 1000.0
 		hud.countdown(maxf(0.0, remaining / WINDOW))
@@ -214,10 +399,15 @@ func _physics_process(delta: float) -> void:
 		return
 	if hitstop > 0.0:
 		hitstop -= delta
+		if shake_target >= 0 and hitstop_max > 0.0:
+			var vib := sin((hitstop / hitstop_max) * PI * 6.0) * 0.055 * (hitstop / hitstop_max)
+			fighters[shake_target].visual_offset = shake_dir * vib
 		if hitstop <= 0.0:
+			shake_target = -1
 			for fighter in fighters:
-				flash(fighter, false)
+				fighter.set_flash(false)
 		return
+
 	beat.advance()
 	var hits := []
 	for i in 2:
@@ -225,6 +415,10 @@ func _physics_process(delta: float) -> void:
 		fighters[i].position = Vector3(u.pos.x, 0, u.pos.y)
 		if beat.active(i) and hitboxes[i].overlaps_area(hurtboxes[1 - i]):
 			hits.append(i)
+	if beat.active(0) or beat.active(1):
+		beat.note_evasions(hits)
+
+	var frame_hit_events := []
 	if hits:
 		var count: int = beat.contacts.size()
 		beat.resolve_tick(hits)
@@ -232,25 +426,47 @@ func _physics_process(delta: float) -> void:
 		var max_stop := 0.05
 		for hit in beat.contacts.slice(count):
 			var target: int = hit.attacker if hit.tier == "Parried Off-Balance" else 1 - hit.attacker
+			var is_ko: bool = beat.units[target].hp == 0 or beat.units[hit.attacker].hp == 0
 			reactions[target] = "KO" if beat.units[target].hp == 0 else hit.tier
-			flash(fighters[target], true)
+			if beat.units[hit.attacker].hp == 0:
+				reactions[hit.attacker] = "KO"
+			fighters[target].set_flash(true, "KO" if beat.units[target].hp == 0 else hit.tier)
+
 			var atk_pos: Vector3 = fighters[hit.attacker].position
 			var def_pos: Vector3 = fighters[1 - hit.attacker].position
 			var contact_y := 1.28 if Beat.STRIKES[hit.move].get("high", false) else (0.42 if hit.move in [Beat.SWEEP, Beat.SLIDE] else 0.96)
 			var contact_pt := (atk_pos + def_pos) * 0.5 + Vector3(0.0, contact_y, 0.0)
 			arena.trigger_impact(contact_pt, hit.tier)
+
 			var push_dir := (def_pos - atk_pos)
 			push_dir.y = 0.0
 			if push_dir.length() > 0.001:
 				push_dir = push_dir.normalized()
 			var push_mag := float({"Guard Break": 0.28, "Clean Hit": 0.18, "Parried Off-Balance": 0.14}.get(hit.tier, 0.08))
-			if hit.tier == "Parried Off-Balance":
-				fighters[target].visual_offset = -push_dir * push_mag
-			else:
-				fighters[target].visual_offset = push_dir * push_mag
+			var impulse_dir := -push_dir if hit.tier == "Parried Off-Balance" else push_dir
+			fighters[target].visual_offset = impulse_dir * push_mag
+			shake_target = target
+			shake_dir = impulse_dir
+
+			var fov_kick := -3.0 if hit.tier == "Guard Break" else (-1.5 if hit.tier == "Clean Hit" else 0.0)
+			var roll_deg := 2.2 if hit.tier == "Guard Break" else (1.4 if hit.tier == "Parried Off-Balance" else 0.8)
+			arena.punch_camera(impulse_dir, push_mag * 0.75, fov_kick, roll_deg if hit.attacker == 0 else -roll_deg)
 			cam_shake = maxf(cam_shake, float({"Guard Break": 0.22, "Parried Off-Balance": 0.16, "Clean Hit": 0.14}.get(hit.tier, 0.07)))
 			max_stop = maxf(max_stop, float({"Guard Break": 0.13, "Parried Off-Balance": 0.10, "Clean Hit": 0.09}.get(hit.tier, 0.05)))
+
+			_play_tier_sfx(hit.tier, is_ko)
+			_show_world_dice_burst(contact_pt, hit)
+			frame_hit_events.append({
+				"contact_pt": contact_pt,
+				"tier": hit.tier,
+				"push_dir": impulse_dir,
+				"push_mag": push_mag,
+				"ko": is_ko,
+			})
 		hitstop = max_stop
+		hitstop_max = max_stop
+
+	replay.record_tick(beat.elapsed, beat.units, reactions, frame_hit_events)
 	for i in 2:
 		var u: Dictionary = beat.units[i]
 		fighters[i].pose(u.move, u.posture, beat.elapsed, reactions[i])
@@ -262,26 +478,60 @@ func _physics_process(delta: float) -> void:
 			opening()
 		else:
 			phase = result
+			sfx.set_pulse(false)
 			refresh()
-			hud.show_result(result, run.draft_offers, run.fight)
+			_show_current_result()
 
 
-func flash(fighter: Node, on: bool) -> void:
-	for mesh in fighter.find_children("*", "MeshInstance3D", true, false):
-		if on:
-			var mat := StandardMaterial3D.new()
-			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			mesh.material_overlay = mat
-		else:
-			mesh.material_overlay = null
+func _play_tier_sfx(tier: String, is_ko: bool) -> void:
+	sfx.play("dice_tick", 1.0, -5.0)
+	match tier:
+		"Guard Break":
+			sfx.play("guard_break", 1.0, -2.0)
+		"Parried Off-Balance":
+			sfx.play("parry", 1.0, -3.0)
+		"Clean Hit":
+			sfx.play("clean_hit", 1.0, -3.0)
+		_:
+			sfx.play("graze", 1.0, -5.0)
+	if is_ko:
+		sfx.play("ko_gong", 1.0, -2.0)
+
+
+func _show_world_dice_burst(contact_pt: Vector3, hit: Dictionary) -> void:
+	if not arena.camera or DisplayServer.get_name() == "headless":
+		return
+	var screen_pt: Vector2 = arena.camera.unproject_position(contact_pt + Vector3(0.0, 0.35, 0.0))
+	var ad: Array = hit.get("atk_dice", [0, 0])
+	var dd: Array = hit.get("def_dice", [0, 0])
+	var txt := "[%d][%d]%+d vs [%d][%d]%+d  ·  %s" % [
+		ad[0], ad[1], int(hit.get("atk_mod", 0)),
+		dd[0], dd[1], int(hit.get("def_mod", 0)),
+		str(hit.tier).to_upper(),
+	]
+	var accent := Color("#ffce78")
+	if hit.tier == "Guard Break":
+		accent = Color("#ff8077")
+	elif hit.tier == "Parried Off-Balance":
+		accent = Color("#59e6e5")
+	hud.show_dice_burst(screen_pt, txt, accent)
+
+
+func flash(fighter: Node, on: bool, tier: String = "Clean Hit") -> void:
+	fighter.set_flash(on, tier)
 
 
 func describe() -> void:
 	var lines := PackedStringArray()
 	for hit in beat.contacts:
 		var loss := " −%d" % hit.damage if hit.damage else ""
-		lines.append("%s %s · %s · %s%s" % [
-			"P1" if hit.attacker == 0 else "P2", hit.move, hit.math, hit.tier, loss])
+		var extra := ""
+		if int(hit.get("counter_damage", 0)) > 0:
+			extra += " (Counter -%d)" % int(hit.counter_damage)
+		if int(hit.get("heal", 0)) > 0:
+			extra += " (+%d HP)" % int(hit.heal)
+		lines.append("%s %s · %s · %s%s%s" % [
+			"P1" if hit.attacker == 0 else "P2", hit.move, hit.math, hit.tier, loss, extra])
 	var a: Dictionary = beat.units[0]
 	var b: Dictionary = beat.units[1]
 	if lines.is_empty():

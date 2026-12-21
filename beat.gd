@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Relics = preload("res://relics.gd")
+
 const JAB = "Straight Jab"
 const SWEEP = "Low Sweep"
 const GUARD = "Guard"
@@ -63,6 +65,10 @@ func _init(seed_value: int = 1) -> void:
 			"move": "",
 			"bonus": 0,
 			"move_bonuses": {},
+			"relics": [],
+			"evaded_last": false,
+			"evaded_next": false,
+			"ducked_high": false,
 		})
 	begin()
 
@@ -74,6 +80,9 @@ func begin() -> void:
 	for i in 2:
 		var u: Dictionary = units[i]
 		u.start = u.pos
+		u.evaded_last = bool(u.get("evaded_next", false))
+		u.evaded_next = false
+		u.ducked_high = false
 		u.facing = u.pos.direction_to(units[1 - i].pos)
 		if u.facing == Vector2.ZERO:
 			u.facing = Vector2.RIGHT if i == 0 else Vector2.LEFT
@@ -133,10 +142,15 @@ func can_hit(i: int) -> bool:
 	return distance >= 0 and distance <= shape.reach and absf(gap.cross(a.facing)) <= shape.width
 
 
-func _roll(attribute: int) -> Array:
-	var a := rng.randi_range(1, 6)
-	var b := rng.randi_range(1, 6)
-	return [a + b + attribute, "%d+%d%+d" % [a, b, attribute]]
+func note_evasions(hits: Array) -> void:
+	for i in 2:
+		if active(i) and not (i in hits):
+			var attacker: Dictionary = units[i]
+			var defender: Dictionary = units[1 - i]
+			if defender.move in ["Left", "Right", ROLL, SLIDE]:
+				defender.evaded_next = true
+				if STRIKES[attacker.move].get("high", false) and defender.move == SLIDE:
+					defender.ducked_high = true
 
 
 func _check(i: int) -> Dictionary:
@@ -149,9 +163,16 @@ func _check(i: int) -> Dictionary:
 		move_mod += int(a.bonus)
 	var bonuses: Dictionary = a.get("move_bonuses", {})
 	move_mod += int(bonuses.get(a.move, 0))
-	var attack := _roll(a.force + move_mod + DEFENSE[a.before])
-	var defense := _roll(d.agility + DEFENSE[d.before] + (3 if guard else 0))
-	var margin: int = attack[0] - defense[0]
+	var atk_mod: int = a.force + move_mod + Relics.attack_mod(a, d, DEFENSE)
+	var def_mod: int = d.agility + Relics.defense_mod(d, guard, DEFENSE)
+
+	var atk_roll := Relics.roll_2d6(rng, "loaded_bones" in a.get("relics", []))
+	var def_roll := Relics.roll_2d6(rng, "loaded_bones" in d.get("relics", []))
+	var atk_dice: Array = atk_roll[1]
+	var def_dice: Array = def_roll[1]
+	var atk_total: int = int(atk_roll[0]) + atk_mod
+	var def_total: int = int(def_roll[0]) + def_mod
+	var margin: int = atk_total - def_total
 	var tier := TIERS.back() as Array
 	for row in TIERS:
 		if margin >= row[0]:
@@ -161,8 +182,8 @@ func _check(i: int) -> Dictionary:
 	if damage > 0:
 		damage += int(shape.get("dmg_bonus", 0))
 	if guard or d.move == HASTY:
-		damage = roundi(damage * (0.3 if guard else 0.65))
-	return {
+		damage = roundi(damage * Relics.guard_multiplier(d, guard, d.move == HASTY))
+	var hit := {
 		"attacker": i,
 		"move": a.move,
 		"margin": margin,
@@ -170,8 +191,14 @@ func _check(i: int) -> Dictionary:
 		"damage": damage,
 		"posture": tier[3],
 		"tick": elapsed,
-		"math": "F %s vs A %s" % [attack[1], defense[1]],
+		"math": "F %d+%d%+d vs A %d+%d%+d" % [atk_dice[0], atk_dice[1], atk_mod, def_dice[0], def_dice[1], def_mod],
+		"atk_dice": atk_dice,
+		"def_dice": def_dice,
+		"atk_mod": atk_mod,
+		"def_mod": def_mod,
 	}
+	Relics.apply_aftermath(hit, a, d)
+	return hit
 
 
 # Evaluate the complete tick before applying either Fighter's consequences.
@@ -183,14 +210,24 @@ func resolve_tick(hits: Array) -> void:
 			resolved[i] = true
 	for hit in batch:
 		var i: int = hit.attacker
+		var attacker: Dictionary = units[i]
 		var defender: Dictionary = units[1 - i]
-		defender.hp = maxi(0, defender.hp - hit.damage)
+		defender.hp = maxi(0, defender.hp - int(hit.damage))
+		var heal := int(hit.get("heal", 0))
+		if heal > 0:
+			attacker.hp = mini(100, attacker.hp + heal)
+		var counter_dmg := int(hit.get("counter_damage", 0))
+		if counter_dmg > 0:
+			attacker.hp = maxi(0, attacker.hp - counter_dmg)
 		if hit.tier == "Parried Off-Balance":
-			units[i].posture = "Off-Balance"
+			attacker.posture = "Off-Balance"
 		elif defender.move != HASTY and defender.posture != "Off-Balance":
-			defender.posture = hit.posture
+			if not (defender.move == GUARD and "iron_root" in defender.get("relics", [])):
+				defender.posture = hit.posture
 		if defender.hp == 0:
 			resolved[1 - i] = true
+		if attacker.hp == 0:
+			resolved[i] = true
 		contacts.append(hit)
 
 
@@ -203,5 +240,6 @@ func simulate(player: String, enemy: String) -> Array:
 		for i in 2:
 			if can_hit(i):
 				hits.append(i)
+		note_evasions(hits)
 		resolve_tick(hits)
 	return contacts

@@ -59,3 +59,11 @@ _Avoid_: Hand limit, skill tree, loadout preset
 **High/Low Duck（下潜闪避）**:
 Physical height evasion in which a low crouched Move passes underneath high linear strikes without triggering contact or consuming a Check.
 _Avoid_: Invulnerability frame, dodge stat
+
+**Relic（遗物）**:
+A run-scoped passive rule-bender modifying Check dice, Posture behavior, Arena wall pressure, or Guard payoffs to create distinct combat archetypes.
+_Avoid_: Stat boost, trinket, equipment
+
+**Full-Speed Replay（连续回放）**:
+Continuous `1.0×` playback stitching every Beat of a finished duel back-to-back without Decision Window slow-motion pauses.
+_Avoid_: Highlight reel, cutscene, video export
