@@ -51,3 +51,11 @@ _Avoid_: Crit tier, damage multiplier, hit grade
 **Whitebox Prototype（白盒原型）**:
 A zero-art, zero-audio playable build using geometric mannequins to verify whether Beat decisions and Check outcomes feel readable, attributable, and fun.
 _Avoid_: Vertical slice, Game Jam demo
+
+**Move Deck（招式牌库）**:
+A Fighter's owned pool of combat Moves cycled through draw and discard piles across Beats to generate tactical hand choices each Decision Window.
+_Avoid_: Hand limit, skill tree, loadout preset
+
+**High/Low Duck（下潜闪避）**:
+Physical height evasion in which a low crouched Move passes underneath high linear strikes without triggering contact or consuming a Check.
+_Avoid_: Invulnerability frame, dodge stat

@@ -22,6 +22,7 @@ var last_msec := 0
 var reactions := ["", ""]
 var log_text := ""
 var run_seed := 0
+var deck_mode := false
 
 
 func _ready() -> void:
@@ -38,6 +39,8 @@ func _ready() -> void:
 	add_child(hud)
 	hud.picked.connect(choose)
 	hud.upgraded.connect(upgrade)
+	hud.deck_toggled.connect(toggle_deck_mode)
+	hud.gauntlet_requested.connect(enter_gauntlet)
 	last_msec = Time.get_ticks_msec()
 	restart()
 
@@ -61,6 +64,16 @@ func _exit_tree() -> void:
 	Engine.time_scale = 1
 
 
+func toggle_deck_mode() -> void:
+	deck_mode = not deck_mode
+	restart()
+
+
+func enter_gauntlet() -> void:
+	if run and run.continue_gauntlet():
+		start_fight()
+
+
 func restart() -> void:
 	cam_shake = 0.0
 	arena.impact_timer = 0.0
@@ -69,7 +82,7 @@ func restart() -> void:
 		fighter.visual_offset = Vector3.ZERO
 		flash(fighter, false)
 	hud.clear_callout()
-	run = Run.new(run_seed if run_seed else randi())
+	run = Run.new(run_seed if run_seed else randi(), deck_mode)
 	start_fight()
 
 
@@ -90,15 +103,25 @@ func start_fight() -> void:
 	opening()
 
 
+func _reset_hurtboxes() -> void:
+	for hb in hurtboxes:
+		hb.collision_layer = 1
+		hb.position.y = 0.86
+		hb.get_child(0).shape.size = Vector3(0.4, 1.65, 0.4)
+
+
 func opening() -> void:
 	beat.begin()
 	number += 1
+	if number > 1:
+		run.deal_hand()
 	intent = run.telegraph(number)
 	phase = "DecisionWindow"
 	remaining = WINDOW
 	deadline_ms = Time.get_ticks_msec() + int(WINDOW * 1000)
 	reactions = ["", ""]
 	Engine.time_scale = 0.08
+	_reset_hurtboxes()
 	for i in 2:
 		var u: Dictionary = beat.units[i]
 		fighters[i].visual_offset = Vector3.ZERO
@@ -114,6 +137,7 @@ func opening() -> void:
 
 
 func refresh() -> void:
+	hud.set_moves(run.hand, run.deck_mode, run.draw_pile.size(), run.discard_pile.size(), run.enemy_name())
 	hud.refresh(beat.units, run.fight, number, log_text, phase == "DecisionWindow")
 
 
@@ -121,6 +145,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_R:
 			restart()
+		elif event.keycode == KEY_D:
+			toggle_deck_mode()
+		elif event.keycode == KEY_N and phase == "Victory":
+			enter_gauntlet()
 		elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
 			if phase == "Upgrade":
 				upgrade(event.keycode - KEY_1)
@@ -135,14 +163,25 @@ func choose(index: int) -> void:
 		index = -1
 	phase = "Execution"
 	Engine.time_scale = 1.0
-	beat.commit(Beat.MOVES[index] if index >= 0 else "", intent)
+	var picked_move := ""
+	if index >= 0 and index < run.hand.size():
+		picked_move = run.hand[index]
+	beat.commit(picked_move, intent)
+	_reset_hurtboxes()
 	for i in 2:
 		var move: String = beat.units[i].move
+		if move == Beat.ROLL:
+			hurtboxes[i].collision_layer = 0
+		elif move == Beat.SLIDE:
+			hurtboxes[i].position.y = 0.40
+			hurtboxes[i].get_child(0).shape.size = Vector3(0.4, 0.80, 0.4)
 		if move in Beat.STRIKES:
 			var s: Dictionary = Beat.STRIKES[move]
 			var length: float = s.reach - 0.2
-			hitboxes[i].position = Vector3(0, 1.32 if move == Beat.JAB else 0.31, -length / 2.0)
-			hitboxes[i].get_child(0).shape.size = Vector3(2.0 * (s.width - 0.2), 0.28, length)
+			var hit_y := 1.32 if s.get("high", false) else (0.31 if move in [Beat.SWEEP, Beat.SLIDE] else 0.88)
+			var hit_h := 0.48 if move in [Beat.HOOK, Beat.RUSH] else 0.28
+			hitboxes[i].position = Vector3(0, hit_y, -length / 2.0)
+			hitboxes[i].get_child(0).shape.size = Vector3(2.0 * (s.width - 0.2), hit_h, length)
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_postures(beat.units)
 	hud.set_telegraph("")
@@ -193,11 +232,11 @@ func _physics_process(delta: float) -> void:
 		var max_stop := 0.05
 		for hit in beat.contacts.slice(count):
 			var target: int = hit.attacker if hit.tier == "Parried Off-Balance" else 1 - hit.attacker
-			reactions[target] = hit.tier
+			reactions[target] = "KO" if beat.units[target].hp == 0 else hit.tier
 			flash(fighters[target], true)
 			var atk_pos: Vector3 = fighters[hit.attacker].position
 			var def_pos: Vector3 = fighters[1 - hit.attacker].position
-			var contact_y := 1.28 if hit.move == Beat.JAB else 0.42
+			var contact_y := 1.28 if Beat.STRIKES[hit.move].get("high", false) else (0.42 if hit.move in [Beat.SWEEP, Beat.SLIDE] else 0.96)
 			var contact_pt := (atk_pos + def_pos) * 0.5 + Vector3(0.0, contact_y, 0.0)
 			arena.trigger_impact(contact_pt, hit.tier)
 			var push_dir := (def_pos - atk_pos)
@@ -224,7 +263,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			phase = result
 			refresh()
-			hud.show_result(result)
+			hud.show_result(result, run.draft_offers, run.fight)
 
 
 func flash(fighter: Node, on: bool) -> void:
@@ -251,11 +290,16 @@ func describe() -> void:
 			reason = "Outside reach"
 			if a.move in ["Left", "Right"] or b.move in ["Left", "Right"]:
 				reason = "Depth Sidestep"
+			elif a.move == Beat.ROLL or b.move == Beat.ROLL:
+				reason = "Evasive Roll"
+			elif a.move == Beat.SLIDE or b.move == Beat.SLIDE:
+				reason = "High/Low Duck"
 		lines.append("%s / %s · %s · No contact · No Check" % [a.move, b.move, reason])
+		var evaded := reason in ["Depth Sidestep", "Evasive Roll", "High/Low Duck"]
 		hud.show_callout(
-			"EVADED — %s" % reason.to_upper() if reason == "Depth Sidestep" else reason.to_upper(),
+			"EVADED — %s" % reason.to_upper() if evaded else reason.to_upper(),
 			"%s vs %s  ·  No contact  ·  Posture: %s / %s" % [a.move, b.move, a.posture, b.posture],
-			Color("#59e6e5") if reason == "Depth Sidestep" else Color("#abbad2")
+			Color("#59e6e5") if evaded else Color("#abbad2")
 		)
 	else:
 		var lead_hit: Dictionary = beat.contacts[-1]

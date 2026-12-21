@@ -11,13 +11,19 @@ const CLIP_MAP := {
 	Beat.STEP: {"clip": "Jog_Fwd", "windup": 0.18, "contact": 0.46, "end": 0.917, "contact_tick": 14.0},
 	"Left": {"clip": "Sidestep_Left", "windup": 0.34, "contact": 0.68, "end": 1.167, "contact_tick": 16.0},
 	"Right": {"clip": "Sidestep_Right", "windup": 0.34, "contact": 0.68, "end": 1.167, "contact_tick": 16.0},
+	Beat.CROSS: {"clip": "Punch_Cross", "windup": 0.14, "contact": 0.375, "end": 1.000, "contact_tick": 22.0},
+	Beat.HOOK: {"clip": "Melee_Hook", "windup": 0.14, "contact": 0.286, "end": 0.458, "contact_tick": 21.0},
+	Beat.RUSH: {"clip": "Shield_Dash", "windup": 0.22, "contact": 0.56, "end": 1.083, "contact_tick": 20.0},
+	Beat.SLIDE: {"clip": "Slide_Start", "windup": 0.18, "contact": 0.48, "end": 0.833, "contact_tick": 24.0},
+	Beat.ROLL: {"clip": "Roll", "windup": 0.18, "contact": 0.72, "end": 1.458, "contact_tick": 18.0},
 }
 
 const REACTION_MAP := {
-	"Guard Break": {"clip": "Idle_Shield_Break", "start": 0.06, "end": 0.98},
-	"Clean Hit": {"clip": "Hit_Head", "start": 0.0, "end": 0.41},
-	"Graze/Exchange": {"clip": "Hit_Chest", "start": 0.0, "end": 0.33},
-	"Parried Off-Balance": {"clip": "Hit_Knockback", "start": 0.05, "end": 0.78},
+	"Guard Break": {"clip": "Idle_Shield_Break", "start": 0.06, "end": 0.98, "ticks": 14.0},
+	"Clean Hit": {"clip": "Hit_Head", "start": 0.0, "end": 0.41, "ticks": 14.0},
+	"Graze/Exchange": {"clip": "Hit_Chest", "start": 0.0, "end": 0.33, "ticks": 14.0},
+	"Parried Off-Balance": {"clip": "Hit_Knockback", "start": 0.05, "end": 0.78, "ticks": 14.0},
+	"KO": {"clip": "Death01", "start": 0.05, "end": 2.25, "ticks": 24.0},
 }
 
 var rig_root: Node3D
@@ -150,7 +156,7 @@ func pose(move: String, posture: String, tick: float, reaction: String) -> void:
 	# Execution phase (tick > 1.0)
 	if reaction != "" and reaction in REACTION_MAP:
 		var rcfg: Dictionary = REACTION_MAP[reaction]
-		var r_frac := clampf((tick - impact_tick) / 14.0, 0.0, 1.0)
+		var r_frac := clampf((tick - impact_tick) / float(rcfg.ticks), 0.0, 1.0)
 		_seek_clip(rcfg.clip, lerpf(rcfg.start, rcfg.end, r_frac))
 		return
 

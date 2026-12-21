@@ -159,17 +159,29 @@ func set_telegraph(origin: Vector2, facing: Vector2, intent: String, active: boo
 		var w: float = s.width * 2.0
 		telegraph_mesh.scale = Vector3(w, 1.0, reach)
 		telegraph_mesh.position = Vector3(0.0, 0.0, -reach * 0.5)
-		telegraph_mat.albedo_color = Color(1.0, 0.25, 0.20, 0.42) if intent == Beat.JAB else Color(1.0, 0.52, 0.16, 0.40)
+		match intent:
+			Beat.CROSS:
+				telegraph_mat.albedo_color = Color(1.0, 0.14, 0.22, 0.48)
+			Beat.HOOK:
+				telegraph_mat.albedo_color = Color(1.0, 0.40, 0.12, 0.44)
+			Beat.RUSH:
+				telegraph_mat.albedo_color = Color(1.0, 0.68, 0.18, 0.42)
+			Beat.SLIDE:
+				telegraph_mat.albedo_color = Color(0.28, 0.85, 0.92, 0.40)
+			Beat.SWEEP:
+				telegraph_mat.albedo_color = Color(1.0, 0.52, 0.16, 0.40)
+			_:
+				telegraph_mat.albedo_color = Color(1.0, 0.25, 0.20, 0.42)
 	elif intent == Beat.STEP:
 		telegraph_mesh.scale = Vector3(0.75, 1.0, 1.15)
 		telegraph_mesh.position = Vector3(0.0, 0.0, -0.58)
 		telegraph_mat.albedo_color = Color(0.95, 0.85, 0.25, 0.30)
-	elif intent in ["Left", "Right"]:
-		var dir := -1.0 if intent == "Left" else 1.0
-		telegraph_mesh.scale = Vector3(0.55, 1.0, 0.95)
+	elif intent in ["Left", "Right", Beat.ROLL]:
+		var dir := (-1.0 if origin.y >= 0.0 else 1.0) if intent == Beat.ROLL else (-1.0 if intent == "Left" else 1.0)
+		telegraph_mesh.scale = Vector3(0.65 if intent == Beat.ROLL else 0.55, 1.0, 1.15 if intent == Beat.ROLL else 0.95)
 		telegraph_mesh.position = Vector3(0.0, 0.0, dir * 0.55)
 		telegraph_node.rotation.y = 0.0
-		telegraph_mat.albedo_color = Color(0.32, 0.82, 1.0, 0.34)
+		telegraph_mat.albedo_color = Color(0.26, 0.92, 0.88, 0.36)
 	else:
 		telegraph_mesh.scale = Vector3(0.95, 1.0, 0.95)
 		telegraph_mesh.position = Vector3.ZERO

@@ -2,6 +2,8 @@ extends CanvasLayer
 
 signal picked(index: int)
 signal upgraded(index: int)
+signal deck_toggled()
+signal gauntlet_requested()
 
 const Beat = preload("res://beat.gd")
 const INK := Color("#101624")
@@ -16,23 +18,30 @@ const AMBER := Color("#ffae57")
 const BAR_WIDTH := 500
 
 const TELEGRAPH_HINTS := {
-	Beat.JAB: "OPPONENT WIND-UP:  STRAIGHT JAB  (FAST · LINEAR)",
+	Beat.JAB: "OPPONENT WIND-UP:  STRAIGHT JAB  (FAST · HIGH)",
 	Beat.SWEEP: "OPPONENT WIND-UP:  LOW SWEEP  (WIDE · LOW)",
 	Beat.GUARD: "OPPONENT WIND-UP:  GUARD  (+3 DEF)",
 	Beat.STEP: "OPPONENT WIND-UP:  STEP-IN  (CLOSING IN)",
 	"Left": "OPPONENT WIND-UP:  SIDESTEP LEFT  (DEPTH EVADE)",
 	"Right": "OPPONENT WIND-UP:  SIDESTEP RIGHT  (DEPTH EVADE)",
+	Beat.CROSS: "OPPONENT WIND-UP:  HEAVY CROSS  (+2F · HIGH)",
+	Beat.HOOK: "OPPONENT WIND-UP:  WIDE HOOK  (CATCHES SIDESTEP)",
+	Beat.RUSH: "OPPONENT WIND-UP:  SHOULDER RUSH  (GAP CLOSER)",
+	Beat.SLIDE: "OPPONENT WIND-UP:  LOW SLIDE  (DUCKS HIGH)",
+	Beat.ROLL: "OPPONENT WIND-UP:  EVASIVE ROLL  (EVADE + CLEANSE)",
 }
 
 var log_label: Label
 var _health: Array[Label] = []
 var _bars: Array[ColorRect] = []
 var _postures: Array[Label] = []
+var _enemy_title: Label
 var _buttons: Array[Button] = []
 var _fight: Label
 var _beat: Label
 var _phase: Label
 var _timer: ColorRect
+var _deck_button: Button
 
 var _telegraph_box: ColorRect
 var _telegraph_label: Label
@@ -47,9 +56,18 @@ var upgrade_label: Label
 func _ready() -> void:
 	_box(Rect2(0, 0, 1280, 125), INK)
 	_fighter_panel(40, "PLAYER", CYAN, false)
-	_fighter_panel(740, "OPPONENT", CORAL, true)
-	_fight = _label(Rect2(540, 20, 200, 24), "", 15, MUTED)
-	_beat = _label(Rect2(540, 42, 200, 44), "", 30, TEXT)
+	_enemy_title = _fighter_panel(740, "OPPONENT", CORAL, true)
+	_fight = _label(Rect2(540, 14, 200, 22), "", 14, MUTED)
+	_beat = _label(Rect2(540, 36, 200, 38), "", 28, TEXT)
+
+	_deck_button = Button.new()
+	_deck_button.text = "[D] DECK: OFF"
+	_deck_button.add_theme_font_size_override("font_size", 12)
+	_deck_button.add_theme_color_override("font_color", CYAN)
+	_deck_button.add_theme_stylebox_override("normal", _flat_style(Color("#1c293d")))
+	_deck_button.add_theme_stylebox_override("hover", _flat_style(Color("#2a4058")))
+	_deck_button.pressed.connect(deck_toggled.emit)
+	_place(_deck_button, Rect2(540, 82, 200, 30))
 
 	_telegraph_box = _box(Rect2(340, 134, 600, 38), Color("#26151ce6"))
 	_telegraph_label = _label(Rect2(350, 134, 580, 38), "", 17, CORAL)
@@ -74,23 +92,24 @@ func _ready() -> void:
 		_move_button(i, Beat.MOVES[i])
 
 
-func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> void:
+func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> Label:
 	var outer := HORIZONTAL_ALIGNMENT_RIGHT if mirrored else HORIZONTAL_ALIGNMENT_LEFT
 	var inner := HORIZONTAL_ALIGNMENT_LEFT if mirrored else HORIZONTAL_ALIGNMENT_RIGHT
-	_label(Rect2(x, 14, BAR_WIDTH, 34), title, 22, tint, outer)
+	var title_lbl := _label(Rect2(x, 14, BAR_WIDTH, 34), title, 21, tint, outer)
 	_health.append(_label(Rect2(x, 14, BAR_WIDTH, 34), "", 20, TEXT, inner))
 	var track := Rect2(x, 54, BAR_WIDTH, 16)
 	_box(track, TRACK)
 	_bars.append(_box(track, tint))
 	for mark in range(1, 10):
 		_box(Rect2(x + mark * 50 - 1, 54, 2, 16), INK)
-	_postures.append(_label(Rect2(x, 77, BAR_WIDTH, 30), "", 16, MUTED, outer))
+	_postures.append(_label(Rect2(x, 77, BAR_WIDTH, 28), "", 16, MUTED, outer))
+	return title_lbl
 
 
 func _move_button(index: int, move: String) -> void:
 	var button := Button.new()
-	button.text = "Sidestep " + move if move in ["Left", "Right"] else move
-	button.add_theme_font_size_override("font_size", 17)
+	button.text = _format_move_label(move)
+	button.add_theme_font_size_override("font_size", 14)
 	button.add_theme_color_override("font_color", TEXT)
 	button.add_theme_color_override("font_disabled_color", MUTED)
 	button.add_theme_stylebox_override("normal", _style(Color("#202d42")))
@@ -105,12 +124,33 @@ func _move_button(index: int, move: String) -> void:
 	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
+func _format_move_label(move: String) -> String:
+	var title := "Sidestep " + move if move in ["Left", "Right"] else move
+	var tag := str(Beat.MOVE_TAGS.get(move, ""))
+	return title if tag.is_empty() else "%s\n%s" % [title, tag]
+
+
 func _style(fill: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = fill
 	style.set_corner_radius_all(5)
-	style.content_margin_left = 38
+	style.content_margin_left = 36
 	return style
+
+
+func _flat_style(fill: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.set_corner_radius_all(4)
+	return style
+
+
+func set_moves(hand: Array, deck_mode: bool, draw_count: int, discard_count: int, enemy_title: String) -> void:
+	for i in mini(_buttons.size(), hand.size()):
+		_buttons[i].text = _format_move_label(str(hand[i]))
+	_deck_button.text = "[D] DECK: ON (%d/%d)" % [draw_count, discard_count] if deck_mode else "[D] DECK: OFF (FIXED)"
+	_deck_button.add_theme_color_override("font_color", GOLD if deck_mode else CYAN)
+	_enemy_title.text = enemy_title
 
 
 func set_telegraph(intent: String) -> void:
@@ -215,30 +255,56 @@ func clear_result() -> void:
 		overlay = null
 
 
-func show_result(result: String) -> void:
+func show_result(result: String, offers: Array = [], fight_number: int = 1) -> void:
 	clear_result()
 	clear_callout()
 	set_telegraph("")
 	overlay = Control.new()
 	add_child(overlay)
 	overlay.size = Vector2(1280, 720)
-	var panel := _box(Rect2(0, 156, 1280, 350), Color("101624f5"))
+	var panel := _box(Rect2(0, 136, 1280, 396), Color("101624f5"))
 	panel.reparent(overlay)
 	var picking := result == "Upgrade"
-	var title := "VICTORY    /    FIGHT 01" if picking else result.to_upper()
-	var heading := _label(Rect2(0, 205, 1280, 65), title, 44, CYAN if picking or result == "Victory" else CORAL)
+	var title := "VICTORY    /    FIGHT %02d" % fight_number if picking else result.to_upper()
+	var heading := _label(Rect2(0, 160, 1280, 56), title, 40, CYAN if picking or result == "Victory" else CORAL)
 	heading.reparent(overlay)
-	var detail := "Choose one upgrade for Fight 02" if picking else "Run complete     /     R to restart"
-	var hint := _label(Rect2(0, 280, 1280, 38), detail, 22, TEXT)
+	var detail := "Choose stat upgrade (1-3) or draft new technique (4-6)" if picking else (
+		"Press [N] for Fight 03 Boss Gauntlet   |   [R] Restart" if result == "Victory" else "Run complete     /     R to restart"
+	)
+	var hint := _label(Rect2(0, 220, 1280, 34), detail, 20, TEXT)
 	hint.reparent(overlay)
 	if picking:
+		var upgrades: Array = preload("res://run.gd").UPGRADES
 		for i in 3:
 			var button := Button.new()
-			button.text = "%d     %s" % [i + 1, preload("res://run.gd").UPGRADES[i]]
-			button.add_theme_font_size_override("font_size", 22)
-			button.add_theme_stylebox_override("normal", _style(TRACK))
-			button.add_theme_stylebox_override("hover", _style(Color("325065")))
+			button.text = "%d   %s" % [i + 1, upgrades[i]]
+			button.add_theme_font_size_override("font_size", 20)
+			button.add_theme_stylebox_override("normal", _flat_style(TRACK))
+			button.add_theme_stylebox_override("hover", _flat_style(Color("325065")))
 			button.pressed.connect(upgraded.emit.bind(i))
 			overlay.add_child(button)
-			button.position = Vector2(196 + i * 300, 360)
-			button.size = Vector2(284, 72)
+			button.position = Vector2(130 + i * 345, 276)
+			button.size = Vector2(320, 66)
+		for i in mini(3, offers.size()):
+			var offer: Dictionary = offers[i]
+			var button := Button.new()
+			button.text = "%d   %s" % [i + 4, offer.label]
+			button.add_theme_font_size_override("font_size", 18)
+			button.add_theme_color_override("font_color", GOLD)
+			button.add_theme_stylebox_override("normal", _flat_style(Color("#25364a")))
+			button.add_theme_stylebox_override("hover", _flat_style(Color("#35506d")))
+			button.pressed.connect(upgraded.emit.bind(i + 3))
+			overlay.add_child(button)
+			button.position = Vector2(130 + i * 345, 366)
+			button.size = Vector2(320, 72)
+	elif result == "Victory":
+		var cont := Button.new()
+		cont.text = "[N] ENTER GAUNTLET (FIGHT 03 BOSS)"
+		cont.add_theme_font_size_override("font_size", 20)
+		cont.add_theme_color_override("font_color", GOLD)
+		cont.add_theme_stylebox_override("normal", _flat_style(Color("#263b4f")))
+		cont.add_theme_stylebox_override("hover", _flat_style(Color("#345572")))
+		cont.pressed.connect(gauntlet_requested.emit)
+		overlay.add_child(cont)
+		cont.position = Vector2(410, 310)
+		cont.size = Vector2(460, 68)
