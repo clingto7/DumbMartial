@@ -71,3 +71,15 @@ _Avoid_: Highlight reel, cutscene, video export
 **Stage Theme（道场主题）**:
 A Fight-indexed visual preset controlling dojo lighting, fog, architectural prop groups, lantern glow, and pixel-pass color grading across the 5-stage ladder.
 _Avoid_: Biome, map skin, level pack
+
+**Exchange（多拍交锋）**:
+A single player-committed combat sequence executing 2–3 chained martial-arts moments (setup, deflection or clash, and payoff) before freezing again for the next decision.
+_Avoid_: Cutscene, combo macro, single-hit turn
+
+**Structure（架势条）**:
+A continuous pressure gauge carried alongside Pip HP; blocked hits, grazes, and parries fill or drain Structure until it breaks, exposing the Fighter to a stagger, wall-splat, or finisher window.
+_Avoid_: Stamina bar, mana, block HP
+
+**Custom Move（自创招式）**:
+A user-authored martial-arts Move defined with keyframed poses and combat properties (height, reach, timing, Structure impact), intended to plug cleanly into the same Exchange and Check loop as built-in Moves.
+_Avoid_: Mod script, cosmetic skin

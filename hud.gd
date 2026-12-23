@@ -66,6 +66,7 @@ var _health: Array[Label] = []
 var _pip_rects: Array = [[], []]
 var _pip_prev_hp: Array[int] = [6, 3]
 var _pip_flash_t: Array[float] = [0.0, 0.0]
+var _struct_bars: Array[ColorRect] = []
 var _postures: Array[Label] = []
 var _stat_labels: Array[Label] = []
 var _relic_labels: Array[Label] = []
@@ -340,9 +341,14 @@ func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> Label
 		var pip := _box_in(_combat_root, Rect2(px, 42, pip_w, 14), tint)
 		_pip_rects[idx].append({"frame": frame, "fill": pip, "tint": tint})
 
-	_postures.append(_label_in(_combat_root, Rect2(x, 62, 180, 18), "", 12, MUTED, outer))
-	_stat_labels.append(_label_in(_combat_root, Rect2(x + (0 if mirrored else 190), 62, 230, 18), "", 11, MUTED, inner))
-	_relic_labels.append(_label_in(_combat_root, Rect2(x, 82, 420, 18), "", 11, GOLD, outer))
+	# Thin Sifu-style Structure pressure bar right beneath Pip HP
+	_box_in(_combat_root, Rect2(x, 60, 420, 4), Color("#0a0e16d0"))
+	var sb := _box_in(_combat_root, Rect2(x + (420.0 if mirrored else 0.0), 60, 0, 4), AMBER)
+	_struct_bars.append(sb)
+
+	_postures.append(_label_in(_combat_root, Rect2(x, 67, 180, 18), "", 12, MUTED, outer))
+	_stat_labels.append(_label_in(_combat_root, Rect2(x + (0 if mirrored else 190), 67, 230, 18), "", 11, MUTED, inner))
+	_relic_labels.append(_label_in(_combat_root, Rect2(x, 86, 420, 18), "", 11, GOLD, outer))
 	return title_lbl
 
 
@@ -647,6 +653,13 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 				fill.color = (entry.tint as Color) if p < hp else (Color("#ffffffcc") if _pip_flash_t[i] > 0.0 and p == hp else TRACK)
 
 		var p_name: String = str(units[i].posture)
+		var st_val := int(units[i].get("structure", 0))
+		var st_max := maxi(1, int(units[i].get("max_structure", 100)))
+		var st_frac := clampf(float(st_val) / float(st_max), 0.0, 1.0)
+		var st_w := 420.0 * st_frac
+		_struct_bars[i].size.x = st_w
+		_struct_bars[i].position.x = (1244.0 - st_w) if i == 1 else 36.0
+		_struct_bars[i].color = CORAL if st_frac >= 0.72 else AMBER
 		_postures[i].text = p_name.to_upper()
 		var p_color := MUTED
 		if p_name == "Off-Balance":

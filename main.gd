@@ -355,6 +355,7 @@ func opening() -> void:
 	for i in 2:
 		var u: Dictionary = beat.units[i]
 		fighters[i].visual_offset = Vector3.ZERO
+		fighters[i].reset_hit_impulse()
 		fighters[i].position = Vector3(u.pos.x, 0.0, u.pos.y)
 		fighters[i].rotation.y = atan2(-u.facing.x, -u.facing.y)
 		fighters[i].pose("" if i == 0 else intent, u.posture, 0.55, "")
@@ -677,7 +678,16 @@ func _physics_process(delta: float) -> void:
 	choreo_tick += 1
 
 	for i in 2:
-		fighters[i].position = Vector3(positions[i].x, 0.0, positions[i].y)
+		var p_vec := Vector3(positions[i].x, 0.0, positions[i].y)
+		# Motion Warping: smoothly nudge attacker slightly toward defender on contact beats so hits look planted.
+		var mv_warp: String = moves[i]
+		if mv_warp in Beat.STRIKES and pending_sim.contacts.size() > 0:
+			var other := Vector3(positions[1 - i].x, 0.0, positions[1 - i].y)
+			var dist := p_vec.distance_to(other)
+			if dist > 1.32 and dist < 2.15 and t_val <= 20:
+				var pull := clampf(float(t_val) / 18.0, 0.0, 1.0) * minf(dist - 1.28, 0.34)
+				p_vec += (other - p_vec).normalized() * pull
+		fighters[i].position = p_vec
 
 	var frame_hit_events := []
 	var all_hits: Array = pending_sim.contacts
@@ -707,6 +717,9 @@ func _physics_process(delta: float) -> void:
 			push_dir = push_dir.normalized()
 		var push_mag := float({"Guard Break": 0.30, "Clean Hit": 0.20, "Parried Off-Balance": 0.16}.get(hit.tier, 0.09))
 		var impulse_dir := -push_dir if hit.tier == "Parried Off-Balance" else push_dir
+		var high_hit: bool = bool(Beat.STRIKES[hit.move].get("high", false))
+		var imp_str := float({"Guard Break": 1.35, "Clean Hit": 0.95, "Parried Off-Balance": 0.85}.get(hit.tier, 0.45))
+		fighters[target].apply_hit_impulse(impulse_dir, imp_str, high_hit)
 		vfx.burst(contact_pt, impulse_dir, vfx_tier)
 		if vfx_tier == "Guard Break" or vfx_tier == "KO":
 			vfx.shockwave(Vector3(def_pos.x, 0.02, def_pos.z), Color("ff4a4a") if vfx_tier == "KO" else Color("ffd36b"))
@@ -734,9 +747,15 @@ func _physics_process(delta: float) -> void:
 		describe()
 
 	replay.record_tick(t_val, positions, postures, reactions, frame_hit_events)
+	var follow_clips: Array = pending_sim.get("follow_clips", ["", ""])
 	for i in 2:
-		fighters[i].pose(moves[i], postures[i], float(t_val), reactions[i])
 		var mv: String = moves[i]
+		var pose_t := float(t_val)
+		# Multi-beat Exchange follow-through clip seamlessly chains after tick 28
+		if t_val > 28 and i < follow_clips.size() and not str(follow_clips[i]).is_empty() and reactions[i] == "":
+			mv = str(follow_clips[i])
+			pose_t = float(t_val - 27) * 1.45
+		fighters[i].pose(mv, postures[i], pose_t, reactions[i])
 		if mv in [Beat.STEP, "Left", "Right", Beat.ROLL, Beat.SLIDE, Beat.RUSH, Beat.SWEEP]:
 			if t_val == 4 or t_val == int(fighters[i].CLIP_MAP[mv].contact_tick):
 				vfx.dust(fighters[i].position)

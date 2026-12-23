@@ -52,6 +52,7 @@ func test_sfx_bank_and_pixel_stage_work_in_live_scene_with_zero_orphans() -> voi
 	await runner.simulate_key_pressed(KEY_M)
 	assert_bool(game.sfx.muted).is_equal(not before_mute)
 
+	game.run_seed = 5
 	await runner.simulate_key_pressed(KEY_R)
 	game.beat.units[1].hp = 1
 	game.beat.units[0].force = 15

@@ -30,6 +30,7 @@ var rig_root: Node3D
 var rig: Node3D
 var skeleton: Skeleton3D
 var anim_player: AnimationPlayer
+var hit_modifier: SkeletonModifier3D
 var last_reaction := ""
 var impact_tick := 0.0
 var visual_offset := Vector3.ZERO
@@ -71,6 +72,9 @@ func setup(player: bool) -> void:
 	anim_player = players[0]
 	skeleton = skeletons[0]
 	anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	hit_modifier = preload("res://hit_reaction_modifier.gd").new()
+	skeleton.add_child(hit_modifier)
+	hit_modifier.setup_bones()
 
 	var skin_color := Color("d8a986") if player else Color("cfa07e")
 	var garment_color := Color("d8d3c8") if player else Color("b8a892")
@@ -105,6 +109,9 @@ func setup_ghost(player: bool) -> void:
 	anim_player = players[0]
 	skeleton = skeletons[0]
 	anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	hit_modifier = preload("res://hit_reaction_modifier.gd").new()
+	skeleton.add_child(hit_modifier)
+	hit_modifier.setup_bones()
 
 	var gmat := StandardMaterial3D.new()
 	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -200,6 +207,16 @@ func _add_bone_cyl(parent: Node3D, pos: Vector3, top_r: float, bot_r: float, hei
 	if track_flash:
 		_marker_meshes.append(mi)
 	return mi
+
+
+func apply_hit_impulse(world_dir: Vector3, strength: float, high_hit: bool = true) -> void:
+	if hit_modifier:
+		hit_modifier.apply_impulse(world_dir, strength, high_hit)
+
+
+func reset_hit_impulse() -> void:
+	if hit_modifier:
+		hit_modifier.reset_impulses()
 
 
 func _attach_garments() -> void:

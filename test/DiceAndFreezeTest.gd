@@ -76,3 +76,21 @@ func test_spatial_preview_and_speed_interrupt_never_touch_rng() -> void:
 	var hits := int_b.simulate(Beat.JAB, Beat.SWEEP)
 	assert_array(hits).has_size(1)
 	assert_bool(bool(hits[0].get("interrupted", false))).is_true()
+
+
+func test_structure_break_follow_clips_and_hit_modifier() -> void:
+	var b := Beat.new(12)
+	b.units[0].force = 14
+	b.units[1].hp = 6
+	b.units[1].structure = 85
+	var res := b.simulate_beat(Beat.JAB, Beat.STEP)
+	assert_bool(res.follow_clips[0] != "").is_true()
+	assert_bool(bool(res.contacts[0].get("structure_break", false))).is_true()
+	assert_int(b.units[1].structure).is_equal(0)
+
+	var runner := scene_runner("res://main.tscn")
+	var game := runner.scene()
+	await get_tree().process_frame
+	assert_object(game.fighters[0].hit_modifier).is_not_null()
+	game.fighters[0].apply_hit_impulse(Vector3.RIGHT, 1.0, true)
+	assert_bool(game.fighters[0].hit_modifier._head_offset.angle_to(Quaternion.IDENTITY) > 0.05).is_true()

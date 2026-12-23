@@ -35,6 +35,7 @@ func test_defeat_and_double_ko_end_the_run() -> void:
 func test_restart_discards_upgrade() -> void:
 	var runner := scene_runner("res://main.tscn")
 	var game := runner.scene()
+	game.run_seed = 5
 	await runner.simulate_key_pressed(KEY_R)
 	game.beat.units[1].hp = 1
 	game.beat.units[0].force = 15

@@ -62,6 +62,7 @@ func test_two_complete_fights_with_upgrade_and_reset() -> void:
 func test_defeat_blocks_moves_until_restart() -> void:
 	var runner := scene_runner("res://main.tscn")
 	var game := runner.scene()
+	game.run_seed = 5
 	await runner.simulate_key_pressed(KEY_R)
 	game.beat.units[0].hp = 1
 	game.beat.units[0].agility = 0

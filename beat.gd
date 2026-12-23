@@ -56,6 +56,7 @@ const STRIKES = {
 	SLIDE: {"reach": 2.12, "width": 0.72, "tick": 24, "high": false, "force_mod": 0, "dmg_bonus": 0},
 }
 
+const MAX_STRUCTURE := 100
 const DEFENSE = {"Stable": 0, "Forward": -1, "Off-Balance": -3}
 
 # [min_margin, tier_name, pip_damage, resulting_defender_posture]
@@ -81,6 +82,8 @@ func _init(seed_value: int = 1) -> void:
 		units.append({
 			"hp": 6,
 			"max_hp": 6,
+			"structure": 0,
+			"max_structure": MAX_STRUCTURE,
 			"force": 3,
 			"agility": 3,
 			"insight": 2,
@@ -408,6 +411,7 @@ func note_evasions(hits: Array) -> void:
 			var defender: Dictionary = units[1 - i]
 			if defender.move in ["Left", "Right", ROLL, SLIDE]:
 				defender.evaded_next = true
+				defender.structure = maxi(0, int(defender.get("structure", 0)) - 18)
 				if STRIKES[attacker.move].get("high", false) and defender.move == SLIDE:
 					defender.ducked_high = true
 
@@ -512,13 +516,33 @@ func resolve_tick(hits: Array) -> void:
 			attacker.hp = maxi(0, int(attacker.hp) - counter_dmg)
 		if hit.tier == "Parried Off-Balance":
 			attacker.posture = "Off-Balance"
-		elif defender.move != HASTY and defender.posture != "Off-Balance":
-			if not (defender.move == GUARD and "iron_root" in defender.get("relics", [])):
-				if hit.posture == "Off-Balance" and int(defender.get("grit", 2)) >= 4 and not bool(defender.get("poise_used", false)):
-					defender.poise_used = true
-					defender.posture = "Forward"
-				else:
-					defender.posture = hit.posture
+			attacker.structure = int(attacker.get("structure", 0)) + 40
+			defender.structure = maxi(0, int(defender.get("structure", 0)) - 15)
+			if int(attacker.structure) >= MAX_STRUCTURE:
+				attacker.structure = 0
+				attacker.hp = maxi(0, int(attacker.hp) - 1)
+				hit["structure_break"] = true
+		else:
+			var s_gain := 22
+			if hit.tier == "Guard Break":
+				s_gain = 45
+			elif hit.tier == "Clean Hit":
+				s_gain = 28
+			elif defender.move == GUARD:
+				s_gain = 18
+			defender.structure = int(defender.get("structure", 0)) + s_gain
+			if int(defender.structure) >= MAX_STRUCTURE:
+				defender.structure = 0
+				defender.posture = "Off-Balance"
+				defender.hp = maxi(0, int(defender.hp) - 1)
+				hit["structure_break"] = true
+			elif defender.move != HASTY and defender.posture != "Off-Balance":
+				if not (defender.move == GUARD and "iron_root" in defender.get("relics", [])):
+					if hit.posture == "Off-Balance" and int(defender.get("grit", 2)) >= 4 and not bool(defender.get("poise_used", false)):
+						defender.poise_used = true
+						defender.posture = "Forward"
+					else:
+						defender.posture = hit.posture
 		if int(defender.hp) == 0:
 			resolved[1 - i] = true
 		if int(attacker.hp) == 0:
@@ -579,6 +603,21 @@ func simulate_beat(player_move: String, enemy_move: String) -> Dictionary:
 			"hit_count": contacts.size(),
 		})
 	last_outcome_code = classify_outcome()
+	# Multi-beat Exchange follow-through clip cue (setup -> clash -> payoff).
+	var follow_clips := ["", ""]
+	match last_outcome_code:
+		"GUARD_BREAK", "KO":
+			if not contacts.is_empty():
+				var a_idx: int = int(contacts[0].attacker)
+				follow_clips[a_idx] = CROSS
+		"CLEAN_HIT", "DUCK_COUNTER":
+			if not contacts.is_empty():
+				var a_idx2: int = int(contacts[0].attacker)
+				follow_clips[a_idx2] = HOOK
+		"PARRIED":
+			if not contacts.is_empty():
+				var d_idx: int = 1 - int(contacts[0].attacker)
+				follow_clips[d_idx] = JAB
 	return {
 		"outcome_code": last_outcome_code,
 		"player_exec": exec0,
@@ -588,6 +627,7 @@ func simulate_beat(player_move: String, enemy_move: String) -> Dictionary:
 		"end_pos": [units[0].pos, units[1].pos],
 		"facing": facing_dirs,
 		"moves": [units[0].move, units[1].move],
+		"follow_clips": follow_clips,
 		"trace": trace,
 	}
 
