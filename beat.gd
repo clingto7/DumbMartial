@@ -508,6 +508,10 @@ func _check(i: int) -> Dictionary:
 	return hit
 
 
+static func is_wall_splat_zone(pos: Vector2) -> bool:
+	return absf(pos.x) >= 3.85 or absf(pos.y) >= 1.45
+
+
 func resolve_tick(hits: Array) -> void:
 	var batch := []
 	for i in 2:
@@ -555,6 +559,13 @@ func resolve_tick(hits: Array) -> void:
 						defender.posture = "Forward"
 					else:
 						defender.posture = hit.posture
+			# Wall-Splat: knocking a foe back into the arena boundary deals +1 Pip and forces Off-Balance.
+			if hit.tier in ["Clean Hit", "Guard Break"] and is_wall_splat_zone(defender.pos):
+				hit["wall_splat"] = true
+				defender.hp = maxi(0, int(defender.hp) - 1)
+				defender.posture = "Off-Balance"
+				var bounce_dir: Vector2 = attacker.facing * -0.55
+				defender.pos = (defender.pos + bounce_dir).clamp(-LIMIT, LIMIT)
 		if int(defender.hp) == 0:
 			resolved[1 - i] = true
 		if int(attacker.hp) == 0:

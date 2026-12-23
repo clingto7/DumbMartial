@@ -340,6 +340,7 @@ func opening() -> void:
 	number += 1
 	if number > 1:
 		run.deal_hand()
+	run.apply_stance_gated_hand()
 	intent = run.telegraph(number)
 	phase = "DecisionWindow"
 	Engine.time_scale = 1.0
@@ -363,7 +364,8 @@ func opening() -> void:
 	arena.set_postures(beat.units)
 	hud.clear_callout()
 	hud.hide_dice_roll()
-	hud.set_telegraph(intent)
+	var fog_telegraph: bool = int(beat.units[1].get("insight", 2)) >= int(beat.units[0].get("insight", 2)) + 2
+	hud.set_telegraph(intent, fog_telegraph)
 	refresh()
 	_update_move_preview()
 
@@ -721,6 +723,10 @@ func _physics_process(delta: float) -> void:
 		var imp_str := float({"Guard Break": 1.35, "Clean Hit": 0.95, "Parried Off-Balance": 0.85}.get(hit.tier, 0.45))
 		fighters[target].apply_hit_impulse(impulse_dir, imp_str, high_hit)
 		vfx.burst(contact_pt, impulse_dir, vfx_tier)
+		if bool(hit.get("wall_splat", false)):
+			vfx.shockwave(Vector3(def_pos.x, 0.04, def_pos.z), Color("ff5a1f"))
+			arena.punch_camera(-impulse_dir, 0.34, -4.5, 3.2)
+			max_stop = maxf(max_stop, 0.16)
 		if vfx_tier == "Guard Break" or vfx_tier == "KO":
 			vfx.shockwave(Vector3(def_pos.x, 0.02, def_pos.z), Color("ff4a4a") if vfx_tier == "KO" else Color("ffd36b"))
 		fighters[target].visual_offset = impulse_dir * push_mag
@@ -789,6 +795,8 @@ func describe() -> void:
 			extra += " (+%dP)" % int(hit.heal)
 		if bool(hit.get("interrupted", false)):
 			extra += " [INTERRUPT]"
+		if bool(hit.get("wall_splat", false)):
+			extra += " [WALL SPLAT]"
 		lines.append("%s %s · %s · %s%s%s" % [
 			"P1" if hit.attacker == 0 else "P2", hit.move, hit.math, hit.tier, loss, extra])
 	var a: Dictionary = beat.units[0]

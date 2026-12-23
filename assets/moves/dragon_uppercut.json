@@ -1,0 +1,17 @@
+{
+  "id": "dragon_uppercut",
+  "name": "Dragon Uppercut",
+  "tag": "UGC · HIGH",
+  "stat": "force",
+  "dc": 8,
+  "reach": 1.92,
+  "width": 0.52,
+  "tick": 19,
+  "high": true,
+  "force_mod": 2,
+  "keyframes": [
+    {"t": 0.0, "pelvis_y": -0.18, "spine_pitch": 16.0, "hand_r_pitch": 35.0},
+    {"t": 0.45, "pelvis_y": 0.06, "spine_pitch": -18.0, "hand_r_pitch": -95.0},
+    {"t": 1.0, "pelvis_y": 0.0, "spine_pitch": 0.0, "hand_r_pitch": 0.0}
+  ]
+}

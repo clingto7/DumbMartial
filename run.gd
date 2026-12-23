@@ -219,6 +219,27 @@ func deal_hand() -> void:
 	hand = next_hand
 
 
+func apply_stance_gated_hand() -> void:
+	# Posture- & distance-gated move options while preserving fixed loadout tests at default range.
+	if deck_mode or not beat or beat.units.size() < 2:
+		return
+	var p: Dictionary = beat.units[0]
+	var e: Dictionary = beat.units[1]
+	var dist: float = p.pos.distance_to(e.pos)
+	var posture: String = str(p.get("posture", "Stable"))
+	hand = slots.duplicate()
+	if posture == "Off-Balance":
+		hand[2] = Beat.ROLL
+		hand[5] = Beat.GUARD
+	elif dist < 1.38:
+		hand[0] = Beat.ELBOW
+		hand[1] = Beat.HOOK
+		hand[5] = Beat.FLURRY
+	elif dist > 1.85:
+		hand[1] = Beat.SLIDE
+		hand[5] = Beat.RUSH
+
+
 func start_fight() -> void:
 	beat = Beat.new(initial_seed + fight - 1)
 	var player: Dictionary = beat.units[0]

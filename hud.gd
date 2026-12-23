@@ -519,12 +519,18 @@ func set_stage_toggles(_pixel_on: bool, _muted: bool) -> void:
 	pass
 
 
-func set_telegraph(intent: String) -> void:
+func set_telegraph(intent: String, blurred: bool = false) -> void:
 	var show := not intent.is_empty()
 	_telegraph_box.visible = show
 	_telegraph_label.visible = show
 	if show:
-		_telegraph_label.text = TELEGRAPH_LABELS.get(intent, intent.to_upper())
+		if blurred:
+			if intent in Beat.STRIKES:
+				_telegraph_label.text = "HIGH STRIKE ?" if bool(Beat.STRIKES[intent].get("high", false)) else "LOW / WIDE ?"
+			else:
+				_telegraph_label.text = "FOOTWORK / GUARD ?"
+		else:
+			_telegraph_label.text = TELEGRAPH_LABELS.get(intent, intent.to_upper())
 
 
 func show_callout(headline: String, detail: String, accent: Color) -> void:
