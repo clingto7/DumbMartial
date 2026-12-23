@@ -67,7 +67,7 @@ const PROFILES := [
 			"wrap": Color("1c1215"),
 			"hair": Color("181418"),
 		},
-		"pattern": [Beat.CROSS, Beat.HOOK, Beat.SLIDE, Beat.RUSH, Beat.ROLL, Beat.SWEEP, Beat.GUARD],
+		"pattern": [Beat.CROSS, Beat.ELBOW, Beat.HOOK, Beat.SLIDE, Beat.RUSH, Beat.ROLL, Beat.ROUNDHOUSE],
 	},
 	{
 		"name": "SHADOW DANCER",
@@ -88,7 +88,7 @@ const PROFILES := [
 			"wrap": Color("101824"),
 			"hair": Color("151924"),
 		},
-		"pattern": [Beat.SLIDE, Beat.HOOK, Beat.ROLL, Beat.CROSS, Beat.JAB, "Left", Beat.SLIDE],
+		"pattern": [Beat.SLIDE, Beat.ROUNDHOUSE, Beat.ROLL, Beat.FLURRY, Beat.JAB, "Left", Beat.SLIDE],
 	},
 	{
 		"name": "GRAND CHAMPION",
@@ -109,7 +109,7 @@ const PROFILES := [
 			"wrap": Color("0d0b10"),
 			"hair": Color("261e1a"),
 		},
-		"pattern": [Beat.HOOK, Beat.SLIDE, Beat.CROSS, Beat.ROLL, Beat.RUSH, Beat.JAB, Beat.SWEEP],
+		"pattern": [Beat.FLURRY, Beat.ROUNDHOUSE, Beat.ELBOW, Beat.ROLL, Beat.RUSH, Beat.CROSS, Beat.SWEEP],
 	},
 ]
 
@@ -119,6 +119,9 @@ const DRAFT_POOL := [
 	{"move": Beat.RUSH, "slot": 5, "label": "Shoulder Rush (Dash · +1F)"},
 	{"move": Beat.SLIDE, "slot": 1, "label": "Low Slide (Ducks High)"},
 	{"move": Beat.ROLL, "slot": 2, "label": "Evasive Roll (Cleanse)"},
+	{"move": Beat.ROUNDHOUSE, "slot": 1, "label": "Roundhouse Kick (High · +2F)"},
+	{"move": Beat.ELBOW, "slot": 0, "label": "Elbow Strike (Fast 16F)"},
+	{"move": Beat.FLURRY, "slot": 5, "label": "Flurry Combo (Insight · +1F)"},
 ]
 
 var fight := 1

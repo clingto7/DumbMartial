@@ -12,7 +12,7 @@ func test_fighters_mount_real_skeleton_and_combat_clips() -> void:
 		assert_object(fighter.skeleton).is_not_null()
 		assert_object(fighter.anim_player).is_not_null()
 		assert_int(fighter.skeleton.get_bone_count()).is_greater_equal(60)
-		for clip in ["Idle", "Punch_Jab", "Low_Sweep", "Idle_Shield", "Idle_Shield_Break", "Hit_Head", "Hit_Chest", "Hit_Knockback", "Jog_Fwd", "Sidestep_Left", "Sidestep_Right"]:
+		for clip in ["Idle", "Punch_Jab", "Low_Sweep", "Idle_Shield", "Idle_Shield_Break", "Hit_Head", "Hit_Chest", "Hit_Knockback", "Jog_Fwd", "Sidestep_Left", "Sidestep_Right", "Mixamo_Roundhouse", "Mixamo_Elbow", "Mixamo_PunchCombo", "Mixamo_StomachHit", "Mixamo_ShovedSpin"]:
 			assert_bool(fighter.anim_player.has_animation(clip)).is_true()
 
 

@@ -13,9 +13,12 @@ const HOOK = "Wide Hook"
 const RUSH = "Shoulder Rush"
 const SLIDE = "Low Slide"
 const ROLL = "Evasive Roll"
+const ROUNDHOUSE = "Roundhouse Kick"
+const ELBOW = "Elbow Strike"
+const FLURRY = "Flurry Combo"
 
 const MOVES = [JAB, SWEEP, GUARD, "Left", "Right", STEP]
-const EXPANDED_MOVES = [CROSS, HOOK, RUSH, SLIDE, ROLL]
+const EXPANDED_MOVES = [CROSS, HOOK, RUSH, SLIDE, ROLL, ROUNDHOUSE, ELBOW, FLURRY]
 
 const MOVE_TAGS := {
 	JAB: "HIGH · FAST",
@@ -29,6 +32,9 @@ const MOVE_TAGS := {
 	RUSH: "DASH · +1F",
 	SLIDE: "DUCKS HIGH",
 	ROLL: "EVADE · CLEANSE",
+	ROUNDHOUSE: "HIGH · HEAVY",
+	ELBOW: "FAST · CLOSE",
+	FLURRY: "COMBO · +1F",
 }
 
 const MOVE_CHECKS := {
@@ -44,6 +50,9 @@ const MOVE_CHECKS := {
 	RUSH: {"stat": "force", "dc": 7},
 	SLIDE: {"stat": "agility", "dc": 8},
 	ROLL: {"stat": "agility", "dc": 7},
+	ROUNDHOUSE: {"stat": "agility", "dc": 8},
+	ELBOW: {"stat": "force", "dc": 6},
+	FLURRY: {"stat": "insight", "dc": 8},
 }
 
 const LIMIT = Vector2(5, 2.4)
@@ -54,6 +63,9 @@ const STRIKES = {
 	HOOK: {"reach": 1.98, "width": 1.24, "tick": 21, "high": false, "force_mod": 1, "dmg_bonus": 0},
 	RUSH: {"reach": 2.12, "width": 0.62, "tick": 20, "high": false, "force_mod": 1, "dmg_bonus": 0},
 	SLIDE: {"reach": 2.12, "width": 0.72, "tick": 24, "high": false, "force_mod": 0, "dmg_bonus": 0},
+	ROUNDHOUSE: {"reach": 2.18, "width": 0.96, "tick": 25, "high": true, "force_mod": 2, "dmg_bonus": 0},
+	ELBOW: {"reach": 1.88, "width": 0.56, "tick": 16, "high": true, "force_mod": 1, "dmg_bonus": 0},
+	FLURRY: {"reach": 2.04, "width": 0.62, "tick": 19, "high": true, "force_mod": 1, "dmg_bonus": 0},
 }
 
 const MAX_STRUCTURE := 100
@@ -609,15 +621,15 @@ func simulate_beat(player_move: String, enemy_move: String) -> Dictionary:
 		"GUARD_BREAK", "KO":
 			if not contacts.is_empty():
 				var a_idx: int = int(contacts[0].attacker)
-				follow_clips[a_idx] = CROSS
+				follow_clips[a_idx] = ROUNDHOUSE
 		"CLEAN_HIT", "DUCK_COUNTER":
 			if not contacts.is_empty():
 				var a_idx2: int = int(contacts[0].attacker)
-				follow_clips[a_idx2] = HOOK
+				follow_clips[a_idx2] = ELBOW
 		"PARRIED":
 			if not contacts.is_empty():
 				var d_idx: int = 1 - int(contacts[0].attacker)
-				follow_clips[d_idx] = JAB
+				follow_clips[d_idx] = FLURRY
 	return {
 		"outcome_code": last_outcome_code,
 		"player_exec": exec0,

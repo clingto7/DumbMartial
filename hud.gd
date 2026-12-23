@@ -27,6 +27,9 @@ const SHORT_MOVE_NAMES := {
 	Beat.RUSH: "RUSH",
 	Beat.SLIDE: "SLIDE",
 	Beat.ROLL: "ROLL",
+	Beat.ROUNDHOUSE: "ROUNDHOUSE",
+	Beat.ELBOW: "ELBOW",
+	Beat.FLURRY: "FLURRY",
 }
 
 const TELEGRAPH_LABELS := {
@@ -41,6 +44,9 @@ const TELEGRAPH_LABELS := {
 	Beat.RUSH: "RUSH",
 	Beat.SLIDE: "SLIDE  ·  LOW",
 	Beat.ROLL: "ROLL",
+	Beat.ROUNDHOUSE: "ROUNDHOUSE · HIGH",
+	Beat.ELBOW: "ELBOW · FAST",
+	Beat.FLURRY: "FLURRY · COMBO",
 }
 
 const STAT_SHORT := {

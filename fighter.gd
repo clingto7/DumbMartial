@@ -16,11 +16,14 @@ const CLIP_MAP := {
 	Beat.RUSH: {"clip": "Shield_Dash", "windup": 0.22, "contact": 0.56, "end": 1.083, "contact_tick": 20.0, "trail": "hand_l", "high": false},
 	Beat.SLIDE: {"clip": "Slide_Start", "windup": 0.18, "contact": 0.48, "end": 0.833, "contact_tick": 24.0, "trail": "foot_r", "high": false},
 	Beat.ROLL: {"clip": "Roll", "windup": 0.18, "contact": 0.72, "end": 1.458, "contact_tick": 18.0, "trail": "", "high": false},
+	Beat.ROUNDHOUSE: {"clip": "Mixamo_Roundhouse", "windup": 0.42, "contact": 0.92, "end": 2.10, "contact_tick": 25.0, "trail": "foot_r", "high": true},
+	Beat.ELBOW: {"clip": "Mixamo_Elbow", "windup": 0.24, "contact": 0.62, "end": 1.45, "contact_tick": 16.0, "trail": "hand_r", "high": true},
+	Beat.FLURRY: {"clip": "Mixamo_PunchCombo", "windup": 0.22, "contact": 0.88, "end": 1.95, "contact_tick": 19.0, "trail": "hand_l", "high": true},
 }
 
 const REACTION_MAP := {
-	"Guard Break": {"clip": "Idle_Shield_Break", "start": 0.06, "end": 0.98, "ticks": 14.0},
-	"Clean Hit": {"clip": "Hit_Head", "start": 0.0, "end": 0.41, "ticks": 14.0},
+	"Guard Break": {"clip": "Mixamo_ShovedSpin", "start": 0.08, "end": 1.65, "ticks": 18.0},
+	"Clean Hit": {"clip": "Mixamo_StomachHit", "start": 0.04, "end": 0.92, "ticks": 15.0},
 	"Graze/Exchange": {"clip": "Hit_Chest", "start": 0.0, "end": 0.33, "ticks": 14.0},
 	"Parried Off-Balance": {"clip": "Hit_Knockback", "start": 0.05, "end": 0.78, "ticks": 14.0},
 	"KO": {"clip": "Death01", "start": 0.05, "end": 2.25, "ticks": 24.0},
