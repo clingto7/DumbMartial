@@ -111,8 +111,8 @@ var _dice_math: Label
 var _dice_verdict: Label
 var _dice_active := false
 var _dice_elapsed := 0.0
-var _dice_roll_dur := 0.50
-var _dice_hold_dur := 0.48
+var _dice_roll_dur := 0.28
+var _dice_hold_dur := 0.22
 var _dice_final := [4, 3]
 var _dice_tier := "PASS"
 var _dice_shuffle_rng := RandomNumberGenerator.new()
@@ -217,25 +217,25 @@ func _build_dice_widget() -> void:
 	_dice_root.visible = false
 	add_child(_dice_root)
 
-	_dice_box = _styled_panel(_dice_root, Rect2(430, 152, 420, 196), _panel_style(Color("#0c111cf2"), GOLD, 2, 4))
-	_dice_header = _label_in(_dice_root, Rect2(442, 162, 396, 22), "CHECK", 12, MUTED)
+	# Compact upper-center dice strip so both fighters stay 100% visible during rolls!
+	_dice_box = _styled_panel(_dice_root, Rect2(485, 82, 310, 118), _panel_style(Color("#0c111ce8"), GOLD, 2, 3))
+	_dice_header = _label_in(_dice_root, Rect2(493, 86, 294, 18), "CHECK", 11, MUTED)
 
-	# Two actual 3D-feel ivory/ink dice cards with 3x3 pip dots
 	_die_panels.clear()
 	_die_dots = [[], []]
 	for d in 2:
-		var dx := 550.0 + d * 108.0
-		var dp := _styled_panel(_dice_root, Rect2(dx, 192, 72, 72), _panel_style(Color("#f4efe2"), Color("#1a202c"), 2, 4))
-		dp.pivot_offset = Vector2(36, 36)
+		var dx := 574.0 + d * 80.0
+		var dp := _styled_panel(_dice_root, Rect2(dx, 108, 52, 52), _panel_style(Color("#f4efe2"), Color("#1a202c"), 2, 3))
+		dp.pivot_offset = Vector2(26, 26)
 		_die_panels.append(dp)
 		for row in 3:
 			for col in 3:
-				var dot := _box_in(dp, Rect2(14 + col * 18, 14 + row * 18, 10, 10), Color("#151a24"))
+				var dot := _box_in(dp, Rect2(10 + col * 13, 10 + row * 13, 7, 7), Color("#151a24"))
 				dot.visible = false
 				_die_dots[d].append(dot)
 
-	_dice_math = _label_in(_dice_root, Rect2(442, 276, 396, 24), "", 15, TEXT)
-	_dice_verdict = _label_in(_dice_root, Rect2(442, 304, 396, 34), "", 24, GOLD)
+	_dice_math = _label_in(_dice_root, Rect2(493, 162, 294, 16), "", 12, TEXT)
+	_dice_verdict = _label_in(_dice_root, Rect2(493, 178, 294, 20), "", 15, GOLD)
 
 
 func _set_die_face(die_idx: int, value: int) -> void:

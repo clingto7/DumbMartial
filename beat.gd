@@ -102,6 +102,7 @@ func _init(seed_value: int = 1) -> void:
 			"grit": 2,
 			"poise_used": false,
 			"posture": "Stable",
+			"stance": "ORTHODOX",
 			"pos": Vector2(-0.86 if i == 0 else 0.86, 0),
 			"move": "",
 			"bonus": 0,
@@ -170,8 +171,16 @@ func commit(player: String, enemy: String) -> void:
 		match u.move:
 			HASTY:
 				u.posture = "Forward" if u.before == "Stable" else "Off-Balance"
+				u.stance = "OFF-BALANCE"
 			GUARD, "Left", "Right", ROLL:
 				u.posture = "Stable"
+				u.stance = "ORTHODOX"
+			SWEEP, SLIDE:
+				u.posture = "Forward"
+				u.stance = "CROUCH"
+			CROSS, HOOK, ROUNDHOUSE:
+				u.posture = "Forward"
+				u.stance = "SOUTHPAW" if str(u.get("stance", "ORTHODOX")) == "ORTHODOX" else "ORTHODOX"
 			_:
 				u.posture = "Forward"
 

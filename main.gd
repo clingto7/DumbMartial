@@ -27,6 +27,8 @@ var intent := ""
 
 var pending_sim: Dictionary = {}
 var _pre_clash_units: Array = []
+var _follow_fired := [false, false]
+var _slow_tail := 0.0
 var choreo_tick := 0
 var choreo_hit_cursor := 0
 var hitstop := 0.0
@@ -287,6 +289,8 @@ func restart() -> void:
 	saved_phase = ""
 	selected_move = 0
 	pending_sim = {}
+	_slow_tail = 0.0
+	Engine.time_scale = 1.0
 	arena.clear_cut()
 	arena.reset_camera()
 	arena.impact_timer = 0.0
@@ -356,10 +360,16 @@ func opening() -> void:
 	for i in 2:
 		var u: Dictionary = beat.units[i]
 		fighters[i].visual_offset = Vector3.ZERO
+		fighters[i].knockback_vel = Vector3.ZERO
 		fighters[i].reset_hit_impulse()
 		fighters[i].position = Vector3(u.pos.x, 0.0, u.pos.y)
 		fighters[i].rotation.y = atan2(-u.facing.x, -u.facing.y)
-		fighters[i].pose("" if i == 0 else intent, u.posture, 0.55, "")
+		fighters[i].apply_stance_visual("OFF-BALANCE" if u.posture == "Off-Balance" else str(u.get("stance", "ORTHODOX")))
+		# Preserve prior Exchange momentum on Beat 2+ instead of resetting to stiff idle.
+		if number == 1:
+			fighters[i].pose("" if i == 0 else intent, u.posture, 0.55, "")
+		elif i == 1:
+			fighters[i].pose(intent, u.posture, 0.45, "")
 	arena.set_telegraph(beat.units[1].pos, beat.units[1].facing, intent, true)
 	arena.set_postures(beat.units)
 	hud.clear_callout()
@@ -544,6 +554,8 @@ func _begin_choreography() -> void:
 	phase = "Choreography"
 	choreo_tick = 0
 	choreo_hit_cursor = 0
+	_follow_fired = [false, false]
+	_slow_tail = 0.0
 	reactions = ["", ""]
 	pixel_stage.set_slowmo(0.0)
 	sfx.set_slowmo(false)
@@ -611,7 +623,11 @@ func _process(_delta: float) -> void:
 
 	if hitstop <= 0.0:
 		for fighter in fighters:
-			fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 14.0, 0.0, 1.0))
+			fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 9.0, 0.0, 1.0))
+	if _slow_tail > 0.0:
+		_slow_tail = maxf(0.0, _slow_tail - wall_dt)
+		if _slow_tail <= 0.0:
+			Engine.time_scale = 1.0
 	if fighters.size() == 2:
 		arena.frame_fighters(fighters[0].position, fighters[1].position, phase == "DecisionWindow", cam_shake, wall_dt, false)
 
@@ -717,12 +733,16 @@ func _physics_process(delta: float) -> void:
 		push_dir.y = 0.0
 		if push_dir.length() > 0.001:
 			push_dir = push_dir.normalized()
-		var push_mag := float({"Guard Break": 0.30, "Clean Hit": 0.20, "Parried Off-Balance": 0.16}.get(hit.tier, 0.09))
+		var push_mag := float({"Guard Break": 1.05, "Clean Hit": 0.58, "Parried Off-Balance": 0.42}.get(hit.tier, 0.18))
 		var impulse_dir := -push_dir if hit.tier == "Parried Off-Balance" else push_dir
 		var high_hit: bool = bool(Beat.STRIKES[hit.move].get("high", false))
 		var imp_str := float({"Guard Break": 1.35, "Clean Hit": 0.95, "Parried Off-Balance": 0.85}.get(hit.tier, 0.45))
 		fighters[target].apply_hit_impulse(impulse_dir, imp_str, high_hit)
 		vfx.burst(contact_pt, impulse_dir, vfx_tier)
+		vfx.dust(def_pos, 4 if hit.tier == "Guard Break" else 2)
+		if hit.tier == "Guard Break" or bool(hit.get("structure_break", false)) or is_ko:
+			Engine.time_scale = 0.42
+			_slow_tail = 0.16
 		if bool(hit.get("wall_splat", false)):
 			vfx.shockwave(Vector3(def_pos.x, 0.04, def_pos.z), Color("ff5a1f"))
 			arena.punch_camera(-impulse_dir, 0.34, -4.5, 3.2)
@@ -757,11 +777,25 @@ func _physics_process(delta: float) -> void:
 	for i in 2:
 		var mv: String = moves[i]
 		var pose_t := float(t_val)
-		# Multi-beat Exchange follow-through clip seamlessly chains after tick 28
+		# True Beat-3 Exchange payoff: real crossfaded swing + second impact spark + camera punch!
 		if t_val > 28 and i < follow_clips.size() and not str(follow_clips[i]).is_empty() and reactions[i] == "":
 			mv = str(follow_clips[i])
-			pose_t = float(t_val - 27) * 1.45
-		fighters[i].pose(mv, postures[i], pose_t, reactions[i])
+			if not bool(_follow_fired[i]):
+				_follow_fired[i] = true
+				var fcfg: Dictionary = fighters[i].CLIP_MAP.get(mv, {})
+				fighters[i].play_blended(str(fcfg.get("clip", "Mixamo_Elbow")), 0.12, 1.38)
+				_play_move_whoosh(mv)
+				vfx.dust(fighters[i].position, 2)
+			elif t_val == 34:
+				var mid_pt: Vector3 = (fighters[0].position + fighters[1].position) * 0.5 + Vector3(0.0, 1.05, 0.0)
+				var f_dir: Vector3 = (fighters[1 - i].position - fighters[i].position).normalized()
+				vfx.burst(mid_pt, f_dir, "Clean Hit")
+				arena.trigger_impact(mid_pt, "Clean Hit")
+				arena.punch_camera(f_dir, 0.16, -1.6, 1.2 if i == 0 else -1.2)
+				fighters[1 - i].apply_hit_impulse(f_dir, 0.70, true)
+				sfx.play("clean_hit", 1.12, -5.0)
+		else:
+			fighters[i].pose(mv, postures[i], pose_t, reactions[i])
 		if mv in [Beat.STEP, "Left", "Right", Beat.ROLL, Beat.SLIDE, Beat.RUSH, Beat.SWEEP]:
 			if t_val == 4 or t_val == int(fighters[i].CLIP_MAP[mv].contact_tick):
 				vfx.dust(fighters[i].position)

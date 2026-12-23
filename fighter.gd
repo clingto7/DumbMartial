@@ -37,8 +37,11 @@ var hit_modifier: SkeletonModifier3D
 var last_reaction := ""
 var impact_tick := 0.0
 var visual_offset := Vector3.ZERO
+var knockback_vel := Vector3.ZERO
+var stance_name := "ORTHODOX"
 var _current_clip := ""
 var _is_player := true
+var _blend_mode := false
 
 var _body_mat: StandardMaterial3D
 var _joint_mat: StandardMaterial3D
@@ -486,9 +489,48 @@ func _hide_trails() -> void:
 		(bar as MeshInstance3D).visible = false
 
 
+func play_blended(clip: String, blend_sec: float = 0.12, speed: float = 1.0) -> void:
+	if not anim_player or not anim_player.has_animation(clip):
+		return
+	_blend_mode = true
+	anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_PHYSICS
+	if _current_clip != clip:
+		_current_clip = clip
+		anim_player.play(clip, blend_sec, speed)
+	else:
+		anim_player.speed_scale = speed
+
+
+func set_anim_speed(speed: float) -> void:
+	if anim_player and _blend_mode:
+		anim_player.speed_scale = speed
+
+
+func apply_stance_visual(st: String) -> void:
+	stance_name = st
+	if not rig_root:
+		return
+	match st:
+		"SOUTHPAW":
+			rig_root.rotation.y = PI + 0.24
+			rig_root.rotation.z = 0.0
+		"CROUCH":
+			rig_root.rotation.y = PI + 0.08
+			rig_root.rotation.z = 0.0
+		"OFF-BALANCE":
+			rig_root.rotation.y = PI - 0.18
+			rig_root.rotation.z = -0.09
+		_:
+			rig_root.rotation.y = PI
+			rig_root.rotation.z = 0.0
+
+
 func _seek_clip(clip: String, time_sec: float) -> void:
 	if not anim_player or not anim_player.has_animation(clip):
 		return
+	if _blend_mode:
+		_blend_mode = false
+		anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	var anim := anim_player.get_animation(clip)
 	var clamped := clampf(time_sec, 0.0, maxf(anim.length - 0.001, 0.0))
 	if _current_clip != clip:

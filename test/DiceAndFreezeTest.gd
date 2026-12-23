@@ -44,10 +44,10 @@ func test_live_dice_roll_animation_and_freeze_frame_preview() -> void:
 	assert_bool(game.hud.is_dice_rolling()).is_true()
 	assert_bool(game.hud._dice_root.visible).is_true()
 
-	# Advance past dice animation -> enters result-bound Choreography
-	game.hud.step_fx(0.6)
+	# Advance past brisk 0.28s roll + 0.22s hold dice strip -> enters result-bound Choreography
+	game.hud.step_fx(0.32)
 	assert_str(game.hud._dice_verdict.text).is_not_empty()
-	game.hud.step_fx(0.6)
+	game.hud.step_fx(0.28)
 	assert_bool(game.hud.is_dice_rolling()).is_false()
 	await get_tree().process_frame
 	assert_str(game.phase).is_equal("Choreography")
