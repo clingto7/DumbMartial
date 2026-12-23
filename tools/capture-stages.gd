@@ -1,5 +1,5 @@
 extends SceneTree
-## Capture all 5 dojo stage themes plus strike/crisp comparison PNGs into /tmp.
+## Capture Title Screen, Pause Menu, 5 dojo stage themes, strike & crisp comparison PNGs.
 
 
 func _initialize() -> void:
@@ -11,9 +11,14 @@ func _run() -> void:
 	var game := packed.instantiate()
 	root.add_child(game)
 
-	for _i in 8:
+	for _i in 12:
 		await process_frame
+	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-title.png")
+	print("SAVED:/tmp/dumbmartial-title.png")
 
+	# Enter gameplay and capture all 5 stages (with their unique stylized Bosses)
+	game.hud.hide_title()
+	game.restart()
 	for s in 5:
 		game.run.gauntlet = true
 		game.run.fight = s + 1
@@ -21,12 +26,19 @@ func _run() -> void:
 		game.start_fight()
 		for _f in 20:
 			await process_frame
-		var img := root.get_viewport().get_texture().get_image()
 		var out_path := "/tmp/dumbmartial-stage-%d.png" % s
-		img.save_png(out_path)
+		root.get_viewport().get_texture().get_image().save_png(out_path)
 		print("SAVED:", out_path)
 
-	# Return to stage 0 (Fight 1) for strike & crisp comparison shots
+	# Capture Pause menu over live Fight 5 Grand Champion
+	game.toggle_pause()
+	for _f in 4:
+		await process_frame
+	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-pause.png")
+	print("SAVED:/tmp/dumbmartial-pause.png")
+	game.toggle_pause()
+
+	# Capture mid-strike & crisp toggle on Fight 1
 	game.run.fight = 1
 	game.run.start_fight()
 	game.start_fight()
@@ -36,15 +48,13 @@ func _run() -> void:
 	for _p in 19:
 		await physics_frame
 	await process_frame
-	var strike_img := root.get_viewport().get_texture().get_image()
-	strike_img.save_png("/tmp/dumbmartial-strike.png")
-	print("SAVED: /tmp/dumbmartial-strike.png")
+	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-strike.png")
+	print("SAVED:/tmp/dumbmartial-strike.png")
 
 	game.toggle_pixel_mode()
 	for _f in 2:
 		await process_frame
-	var crisp_img := root.get_viewport().get_texture().get_image()
-	crisp_img.save_png("/tmp/dumbmartial-crisp.png")
-	print("SAVED: /tmp/dumbmartial-crisp.png")
+	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-crisp.png")
+	print("SAVED:/tmp/dumbmartial-crisp.png")
 
 	quit()

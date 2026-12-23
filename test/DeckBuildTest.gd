@@ -41,12 +41,11 @@ func test_fight2_victory_continues_into_fight3_boss_gauntlet() -> void:
 	var game := runner.scene()
 	game.run_seed = 5
 	await runner.simulate_key_pressed(KEY_R)
-	assert_str(game.hud._deck_button.text).contains("OFF")
+	assert_bool(game.run.deck_mode).is_false()
 
 	# Toggle Deck Mode via D key
 	await runner.simulate_key_pressed(KEY_D)
 	assert_bool(game.run.deck_mode).is_true()
-	assert_str(game.hud._deck_button.text).contains("ON")
 
 	# Toggle back to fixed loadout, force Fight 1 -> Upgrade (Draft) -> Fight 2 -> Victory -> Fight 3 Gauntlet
 	await runner.simulate_key_pressed(KEY_D)

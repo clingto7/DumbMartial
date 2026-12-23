@@ -20,6 +20,13 @@ var beat
 var number := 0
 var phase := ""
 var saved_result := ""
+var saved_phase := ""
+var saved_time_scale := 1.0
+var paused_remaining_ms := 0
+var title_cursor := 0
+var pause_cursor := 0
+var _dragging_cam := false
+var _title_idle_t := 0.0
 var intent := ""
 var remaining := 0.0
 var deadline_ms := 0
@@ -57,17 +64,138 @@ func _ready() -> void:
 
 	hud = preload("res://hud.gd").new()
 	add_child(hud)
-	hud.picked.connect(choose)
-	hud.upgraded.connect(upgrade)
-	hud.deck_toggled.connect(toggle_deck_mode)
-	hud.pixel_toggled.connect(toggle_pixel_mode)
-	hud.mute_toggled.connect(toggle_mute_mode)
-	hud.replay_requested.connect(start_replay)
-	hud.gauntlet_requested.connect(enter_gauntlet)
-	hud.move_hovered.connect(_on_move_hovered)
 	hud.set_stage_toggles(pixel_stage.enabled, sfx.muted)
 	last_msec = Time.get_ticks_msec()
-	restart()
+	show_title()
+
+
+func _title_menu_items() -> Array[String]:
+	return [
+		"START FIGHT",
+		"DECK MODE   ·   %s" % ("ON" if deck_mode else "OFF"),
+		"PIXEL FILTER   ·   %s" % ("ON" if pixel_stage.enabled else "OFF"),
+		"AUDIO   ·   %s" % ("OFF" if sfx.muted else "ON"),
+		"QUIT",
+	]
+
+
+func _pause_menu_items() -> Array[String]:
+	return [
+		"RESUME",
+		"RESTART",
+		"PIXEL FILTER   ·   %s" % ("ON" if pixel_stage.enabled else "OFF"),
+		"AUDIO   ·   %s" % ("OFF" if sfx.muted else "ON"),
+		"DECK MODE   ·   %s" % ("ON" if deck_mode else "OFF"),
+		"MAIN MENU",
+	]
+
+
+func show_title() -> void:
+	phase = "Title"
+	saved_phase = ""
+	title_cursor = 0
+	Engine.time_scale = 1.0
+	pixel_stage.set_slowmo(0.0)
+	sfx.set_slowmo(false)
+	sfx.set_pulse(false)
+	arena.reset_camera()
+	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
+	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
+	vfx.reset()
+	run = Run.new(run_seed if run_seed else randi(), deck_mode)
+	beat = run.beat
+	var theme: Dictionary = arena.apply_stage(0)
+	pixel_stage.set_grade(theme)
+	vfx.set_dust_color(theme.dust)
+	fighters[0].apply_profile(_player_visual())
+	fighters[1].apply_profile(run.current_profile().get("visual", {}))
+	for i in 2:
+		var u: Dictionary = beat.units[i]
+		fighters[i].visual_offset = Vector3.ZERO
+		fighters[i].set_flash(false)
+		fighters[i].position = Vector3(u.pos.x, 0.0, u.pos.y)
+		fighters[i].rotation.y = atan2(-u.facing.x, -u.facing.y)
+		fighters[i].pose("", "Stable", 0.0, "")
+	arena.set_postures(beat.units)
+	hud.show_title(_title_menu_items(), title_cursor)
+
+
+func _player_visual() -> Dictionary:
+	return {
+		"scale": 1.0,
+		"style": "player",
+		"skin": Color("d8a986"),
+		"body": Color("d8d3c8"),
+		"pants": Color("27364a"),
+		"accent": Color("22bfb5"),
+		"wrap": Color("1f2833"),
+		"hair": Color("1d1a1f"),
+	}
+
+
+func toggle_pause() -> void:
+	if phase == "Paused":
+		phase = saved_phase
+		Engine.time_scale = saved_time_scale
+		if phase == "DecisionWindow":
+			deadline_ms = Time.get_ticks_msec() + paused_remaining_ms
+			pixel_stage.set_slowmo(1.0)
+			sfx.set_slowmo(true)
+		hud.hide_pause()
+		sfx.play("ui_click")
+		return
+	if phase in ["DecisionWindow", "Execution", "Replay"]:
+		saved_phase = phase
+		saved_time_scale = Engine.time_scale
+		if phase == "DecisionWindow":
+			paused_remaining_ms = maxi(0, deadline_ms - Time.get_ticks_msec())
+		phase = "Paused"
+		pause_cursor = 0
+		Engine.time_scale = 0.0
+		hud.show_pause(_pause_menu_items(), pause_cursor)
+		sfx.play("ui_click")
+
+
+func _activate_title_item() -> void:
+	sfx.play("ui_click")
+	match title_cursor:
+		0:
+			hud.hide_title()
+			restart()
+		1:
+			deck_mode = not deck_mode
+			hud.update_title_menu(_title_menu_items(), title_cursor)
+		2:
+			pixel_stage.toggle()
+			hud.update_title_menu(_title_menu_items(), title_cursor)
+		3:
+			sfx.toggle_mute()
+			hud.update_title_menu(_title_menu_items(), title_cursor)
+		4:
+			get_tree().quit()
+
+
+func _activate_pause_item() -> void:
+	sfx.play("ui_click")
+	match pause_cursor:
+		0:
+			toggle_pause()
+		1:
+			hud.hide_pause()
+			restart()
+		2:
+			pixel_stage.toggle()
+			hud.update_pause_menu(_pause_menu_items(), pause_cursor)
+		3:
+			sfx.toggle_mute()
+			hud.update_pause_menu(_pause_menu_items(), pause_cursor)
+		4:
+			deck_mode = not deck_mode
+			hud.hide_pause()
+			restart()
+		5:
+			hud.hide_pause()
+			show_title()
 
 
 func volume(parent: Node3D, hurt: bool) -> Area3D:
@@ -151,11 +279,14 @@ func _show_current_result() -> void:
 
 
 func restart() -> void:
+	hud.hide_title()
+	hud.hide_pause()
 	cam_shake = 0.0
 	hitstop = 0.0
 	hitstop_max = 0.0
 	shake_target = -1
 	saved_result = ""
+	saved_phase = ""
 	arena.reset_camera()
 	arena.impact_timer = 0.0
 	arena.impact_root.visible = false
@@ -164,7 +295,7 @@ func restart() -> void:
 	for fighter in fighters:
 		fighter.visual_offset = Vector3.ZERO
 		fighter.set_flash(false)
-	fighters[0].apply_profile({"scale": 1.0, "body": Color("cfc7b8"), "accent": Color("1dbdb0"), "wrap": Color("22303a")})
+	fighters[0].apply_profile(_player_visual())
 	hud.clear_callout()
 	hud.clear_dice_burst()
 	run = Run.new(run_seed if run_seed else randi(), deck_mode)
@@ -246,66 +377,96 @@ func refresh() -> void:
 	hud.refresh(beat.units, run.fight, number, log_text, phase == "DecisionWindow", phase == "Replay")
 
 
-func _on_move_hovered(index: int) -> void:
-	if phase != "DecisionWindow" or index < 0 or index >= run.hand.size():
-		arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
-		hud.set_hover_preview("", Color("#59e6e5"))
-		return
-	var move_name := str(run.hand[index])
-	var p0: Dictionary = beat.units[0]
-	var p1: Dictionary = beat.units[1]
-	arena.set_player_preview(p0.pos, p0.facing, move_name, true)
-	var verdict := _predict_hover_verdict(move_name, p0, p1)
-	hud.set_hover_preview(verdict[0], verdict[1])
-
-
-func _predict_hover_verdict(move_name: String, p0: Dictionary, p1: Dictionary) -> Array:
-	if move_name in ["Left", "Right", Beat.ROLL]:
-		if intent in [Beat.HOOK]:
-			return ["WARNING: %s CATCHES LATERAL EVASION!" % intent.to_upper(), Color("#ff8077")]
-		if intent in Beat.STRIKES:
-			return ["EVADES %s  ·  NO CHECK" % intent.to_upper(), Color("#59e6e5")]
-		return ["REPOSITION  ·  POSTURE -> STABLE", Color("#abbad2")]
-	if move_name == Beat.SLIDE and intent in [Beat.JAB, Beat.CROSS]:
-		var extra := "  ·  SHADOW DUCK +4F!" if "shadow_duck" in p0.get("relics", []) else ""
-		return ["DUCKS HIGH %s  ·  LOW COUNTER%s" % [intent.to_upper(), extra], Color("#59e6e5")]
-	if move_name in Beat.STRIKES:
-		var reach: float = Beat.STRIKES[move_name].reach
-		var dist: float = p0.pos.distance_to(p1.pos)
-		var emp := " [RELIC+]" if Relics.is_empowered(p0, p1, move_name, Beat.STRIKES) else ""
-		if dist <= reach or move_name in [Beat.RUSH, Beat.SLIDE]:
-			return ["IN RANGE: 2d6+F (%d) vs A (%d)%s" % [p0.force, p1.agility, emp], Color("#ffce78")]
-		return ["OUT OF REACH (DIST %.1f > %.1f)" % [dist, reach], Color("#abbad2")]
-	if move_name == Beat.GUARD:
-		var mod := "+3 DEF (0.3x DMG)"
-		if "iron_root" in p0.get("relics", []):
-			mod = "IRON ROOT: PARRY = 12 DMG"
-		return ["GUARD: %s" % mod, Color("#59e6e5")]
-	return ["CLOSE IN · COMMIT FORWARD", Color("#ffae57")]
-
-
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_R:
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
+			_dragging_cam = event.pressed
+		if event.pressed and event.double_click:
+			arena.reset_camera()
+		return
+	if event is InputEventMouseMotion:
+		if _dragging_cam:
+			arena.orbit_by(event.relative)
+		else:
+			var vp_size := get_viewport().get_visible_rect().size
+			if vp_size.x > 1.0 and vp_size.y > 1.0:
+				var norm := Vector2(event.position.x / vp_size.x * 2.0 - 1.0, event.position.y / vp_size.y * 2.0 - 1.0)
+				arena.set_mouse_parallax(norm)
+		return
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+
+	if phase == "Title":
+		if event.keycode in [KEY_UP, KEY_W]:
+			title_cursor = (title_cursor + 4) % 5
+			sfx.play("ui_click")
+			hud.update_title_menu(_title_menu_items(), title_cursor)
+		elif event.keycode in [KEY_DOWN, KEY_S]:
+			title_cursor = (title_cursor + 1) % 5
+			sfx.play("ui_click")
+			hud.update_title_menu(_title_menu_items(), title_cursor)
+		elif event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_A, KEY_D] and title_cursor in [1, 2, 3]:
+			_activate_title_item()
+		elif event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+			_activate_title_item()
+		elif event.keycode == KEY_R:
+			hud.hide_title()
 			restart()
-		elif event.keycode == KEY_D:
-			toggle_deck_mode()
 		elif event.keycode == KEY_P:
 			toggle_pixel_mode()
+			hud.update_title_menu(_title_menu_items(), title_cursor)
 		elif event.keycode == KEY_M:
 			toggle_mute_mode()
-		elif event.keycode == KEY_SPACE:
-			if phase == "Replay":
-				_stop_replay()
-			elif phase in ["Upgrade", "Victory", "Defeat", "Double KO"] and replay.has_frames():
-				start_replay()
-		elif event.keycode == KEY_N and phase == "Victory":
-			enter_gauntlet()
-		elif event.keycode >= KEY_1 and event.keycode <= KEY_9:
-			if phase == "Upgrade":
-				upgrade(event.keycode - KEY_1)
-			elif event.keycode <= KEY_6:
-				choose(event.keycode - KEY_1)
+			hud.update_title_menu(_title_menu_items(), title_cursor)
+		return
+
+	if phase == "Paused":
+		if event.keycode == KEY_ESCAPE:
+			toggle_pause()
+		elif event.keycode in [KEY_UP, KEY_W]:
+			pause_cursor = (pause_cursor + 5) % 6
+			sfx.play("ui_click")
+			hud.update_pause_menu(_pause_menu_items(), pause_cursor)
+		elif event.keycode in [KEY_DOWN, KEY_S]:
+			pause_cursor = (pause_cursor + 1) % 6
+			sfx.play("ui_click")
+			hud.update_pause_menu(_pause_menu_items(), pause_cursor)
+		elif event.keycode in [KEY_LEFT, KEY_RIGHT, KEY_A, KEY_D] and pause_cursor in [2, 3, 4]:
+			_activate_pause_item()
+		elif event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+			_activate_pause_item()
+		elif event.keycode == KEY_R:
+			hud.hide_pause()
+			restart()
+		return
+
+	if event.keycode == KEY_ESCAPE:
+		if phase in ["DecisionWindow", "Execution", "Replay"]:
+			toggle_pause()
+		elif phase in ["Upgrade", "Victory", "Defeat", "Double KO"]:
+			show_title()
+	elif event.keycode == KEY_R:
+		restart()
+	elif event.keycode == KEY_C:
+		arena.reset_camera()
+	elif event.keycode == KEY_D:
+		toggle_deck_mode()
+	elif event.keycode == KEY_P:
+		toggle_pixel_mode()
+	elif event.keycode == KEY_M:
+		toggle_mute_mode()
+	elif event.keycode == KEY_SPACE:
+		if phase == "Replay":
+			_stop_replay()
+		elif phase in ["Upgrade", "Victory", "Defeat", "Double KO"] and replay.has_frames():
+			start_replay()
+	elif event.keycode == KEY_N and phase == "Victory":
+		enter_gauntlet()
+	elif event.keycode >= KEY_1 and event.keycode <= KEY_9:
+		if phase == "Upgrade":
+			upgrade(event.keycode - KEY_1)
+		elif event.keycode <= KEY_6:
+			choose(event.keycode - KEY_1)
 
 
 func choose(index: int) -> void:
@@ -344,6 +505,7 @@ func choose(index: int) -> void:
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_postures(beat.units)
+	hud.clear_stage_card()
 	hud.set_telegraph("")
 	hud.countdown(0.0)
 	refresh()
@@ -360,6 +522,14 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	var wall_dt := clampf((now - last_msec) / 1000.0, 0.0, 0.05)
 	last_msec = now
+	if phase == "Paused":
+		return
+	if phase == "Title":
+		_title_idle_t += wall_dt
+		for i in 2:
+			fighters[i].pose("", "Stable", _title_idle_t * 0.45 + float(i) * 0.25, "")
+		arena.frame_fighters(fighters[0].position, fighters[1].position, false, 0.0, wall_dt, true)
+		return
 	cam_shake = maxf(0.0, cam_shake - wall_dt * 1.35)
 	arena.step_vfx(wall_dt)
 	vfx.step(wall_dt)
@@ -368,7 +538,7 @@ func _process(_delta: float) -> void:
 		for fighter in fighters:
 			fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 14.0, 0.0, 1.0))
 	if fighters.size() == 2:
-		arena.frame_fighters(fighters[0].position, fighters[1].position, phase == "DecisionWindow", cam_shake, wall_dt)
+		arena.frame_fighters(fighters[0].position, fighters[1].position, phase == "DecisionWindow", cam_shake, wall_dt, false)
 
 
 func _step_replay() -> void:

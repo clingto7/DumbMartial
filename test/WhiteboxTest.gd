@@ -71,26 +71,37 @@ func test_two_complete_fights_with_upgrade_and_reset() -> void:
 	assert_str(game.run.upgrade).is_empty()
 	assert_int(game.beat.units[0].hp).is_equal(100)
 
-func test_click_sidestep_during_decision_window() -> void:
+func test_mouse_orbits_camera_and_keyboard_sidesteps() -> void:
 	var runner := scene_runner("res://main.tscn")
 	var game := runner.scene()
+	await runner.simulate_key_pressed(KEY_R)
 	await get_tree().process_frame
-	# Inject viewport-local coordinates so display scaling cannot move the click.
+	var start_yaw: float = game.arena._target_yaw
+	var press := InputEventMouseButton.new()
+	press.position = Vector2(640, 360)
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	game.get_viewport().push_input(press, true)
 	var motion := InputEventMouseMotion.new()
-	motion.position = Vector2(725,660)
-	game.get_viewport().push_input(motion,true)
-	for down in [true,false]:
-		var click := InputEventMouseButton.new()
-		click.position = motion.position
-		click.button_index = MOUSE_BUTTON_LEFT
-		click.pressed = down
-		game.get_viewport().push_input(click,true)
+	motion.position = Vector2(720, 340)
+	motion.relative = Vector2(80, -20)
+	game.get_viewport().push_input(motion, true)
+	var release := InputEventMouseButton.new()
+	release.position = motion.position
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	game.get_viewport().push_input(release, true)
+	assert_float(game.arena._target_yaw).is_not_equal(start_yaw)
+	# Mouse drag never commits a Move; keyboard 4 performs Left sidestep.
+	assert_str(game.phase).is_equal("DecisionWindow")
+	await runner.simulate_key_pressed(KEY_4)
 	assert_str(game.phase).is_equal("Execution")
 	assert_str(game.beat.units[0].move).is_equal("Left")
 
 func test_defeat_blocks_moves_until_restart() -> void:
 	var runner := scene_runner("res://main.tscn")
 	var game := runner.scene()
+	await runner.simulate_key_pressed(KEY_R)
 	game.beat.units[0].hp = 1
 	game.beat.units[1].force = 20
 	await runner.simulate_key_pressed(KEY_3)

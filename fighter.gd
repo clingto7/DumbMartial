@@ -40,9 +40,14 @@ var _body_mat: StandardMaterial3D
 var _joint_mat: StandardMaterial3D
 var _marker_mat: StandardMaterial3D
 var _wrap_mat: StandardMaterial3D
+var _garment_mat: StandardMaterial3D
+var _pants_mat: StandardMaterial3D
+var _hair_mat: StandardMaterial3D
+var _feature_mat: StandardMaterial3D
 var _contact_shadow: MeshInstance3D
 var _rig_meshes: Array[MeshInstance3D] = []
 var _marker_meshes: Array[MeshInstance3D] = []
+var _style_nodes: Dictionary = {}
 var _trail_bars: Dictionary = {}
 var _trail_mats: Dictionary = {}
 var _flash_mats: Dictionary = {}
@@ -67,11 +72,17 @@ func setup(player: bool) -> void:
 	skeleton = skeletons[0]
 	anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 
-	var body_color := Color("cfc7b8") if player else Color("c2aa9c")
-	var joint_color := Color("1dbdb0") if player else Color("e0533c")
-	var wrap_color := Color("22303a") if player else Color("2b2b33")
-	_apply_studio_materials(body_color, joint_color, wrap_color)
-	_attach_team_markers(joint_color)
+	var skin_color := Color("d8a986") if player else Color("cfa07e")
+	var garment_color := Color("d8d3c8") if player else Color("b8a892")
+	var pants_color := Color("27364a") if player else Color("4a3b31")
+	var accent_color := Color("22bfb5") if player else Color("d94a38")
+	var wrap_color := Color("1f2833") if player else Color("2b2320")
+	var hair_color := Color("1d1a1f") if player else Color("231c18")
+	_apply_studio_materials(skin_color, garment_color, pants_color, accent_color, wrap_color, hair_color)
+	_attach_garments()
+	_attach_team_markers(accent_color)
+	_attach_style_props()
+	_set_style("player" if player else "novice")
 	_attach_contact_shadow()
 	_attach_strike_trails()
 	_init_flash_materials()
@@ -85,15 +96,21 @@ func _make_toon_mat(color: Color) -> StandardMaterial3D:
 	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	mat.roughness = 1.0
 	mat.rim_enabled = true
-	mat.rim = 0.55
-	mat.rim_tint = 0.5
+	mat.rim = 0.48
+	mat.rim_tint = 0.45
 	return mat
 
 
-func _apply_studio_materials(body_color: Color, joint_color: Color, wrap_color: Color) -> void:
-	_body_mat = _make_toon_mat(body_color)
-	_joint_mat = _make_toon_mat(joint_color)
+func _apply_studio_materials(skin_color: Color, garment_color: Color, pants_color: Color,
+		accent_color: Color, wrap_color: Color, hair_color: Color) -> void:
+	_body_mat = _make_toon_mat(skin_color)
+	_joint_mat = _make_toon_mat(pants_color)
+	_garment_mat = _make_toon_mat(garment_color)
+	_pants_mat = _make_toon_mat(pants_color)
+	_marker_mat = _make_toon_mat(accent_color)
 	_wrap_mat = _make_toon_mat(wrap_color)
+	_hair_mat = _make_toon_mat(hair_color)
+	_feature_mat = _make_toon_mat(Color("16151a"))
 
 	_rig_meshes.clear()
 	for mesh_node in rig.find_children("*", "MeshInstance3D", true, false):
@@ -107,82 +124,201 @@ func _apply_studio_materials(body_color: Color, joint_color: Color, wrap_color: 
 			mi.set_surface_override_material(1, _joint_mat)
 
 
-func _attach_team_markers(accent: Color) -> void:
-	_marker_mat = _make_toon_mat(accent)
+func _attach_bone_node(bone_name: String) -> BoneAttachment3D:
+	if skeleton.find_bone(bone_name) < 0:
+		return null
+	var attach := BoneAttachment3D.new()
+	attach.bone_name = bone_name
+	skeleton.add_child(attach)
+	return attach
+
+
+func _add_bone_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material,
+		rot_deg: Vector3 = Vector3.ZERO, track_flash: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = mat
+	mi.mesh = box
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	if track_flash:
+		_marker_meshes.append(mi)
+	return mi
+
+
+func _add_bone_cyl(parent: Node3D, pos: Vector3, top_r: float, bot_r: float, height: float,
+		mat: Material, scale_v: Vector3 = Vector3.ONE, rot_deg: Vector3 = Vector3.ZERO,
+		segs: int = 12, track_flash: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = top_r
+	cyl.bottom_radius = bot_r
+	cyl.height = height
+	cyl.radial_segments = segs
+	cyl.material = mat
+	mi.mesh = cyl
+	mi.position = pos
+	mi.scale = scale_v
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	if track_flash:
+		_marker_meshes.append(mi)
+	return mi
+
+
+func _attach_garments() -> void:
 	_marker_meshes.clear()
 
-	if skeleton.find_bone("Head") >= 0:
-		var head_attach := BoneAttachment3D.new()
-		head_attach.bone_name = "Head"
-		skeleton.add_child(head_attach)
-		var band := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.108
-		cyl.bottom_radius = 0.108
-		cyl.height = 0.036
-		cyl.material = _marker_mat
-		band.mesh = cyl
-		band.position = Vector3(0, 0.08, 0.01)
-		head_attach.add_child(band)
-		_marker_meshes.append(band)
+	# Torso martial-arts gi tunic + crossed collar lapels (offset outward to avoid z-fighting)
+	var torso := _attach_bone_node("spine_02")
+	if torso:
+		_add_bone_cyl(torso, Vector3(0.0, 0.04, 0.0), 0.192, 0.162, 0.36, _garment_mat, Vector3(1.22, 1.0, 0.88))
+		# Diagonal V-neck lapel trim across chest (+Z faces forward on glTF rig)
+		_add_bone_box(torso, Vector3(-0.048, 0.075, 0.145), Vector3(0.038, 0.23, 0.028), _marker_mat, Vector3(-8.0, 0.0, -24.0))
+		_add_bone_box(torso, Vector3(0.048, 0.075, 0.145), Vector3(0.038, 0.23, 0.028), _marker_mat, Vector3(-8.0, 0.0, 24.0))
 
-		# Two trailing headband tails behind the head
-		for side in [-1.0, 1.0]:
-			var tail := MeshInstance3D.new()
-			var tbox := BoxMesh.new()
-			tbox.size = Vector3(0.035, 0.012, 0.22)
-			tbox.material = _marker_mat
-			tail.mesh = tbox
-			tail.position = Vector3(0.035 * side, 0.045, -0.16)
-			tail.rotation_degrees = Vector3(-26.0, 16.0 * side, 0.0)
-			head_attach.add_child(tail)
-			_marker_meshes.append(tail)
+	# Upper shoulders / sleeves
+	for u_bone in ["upperarm_l", "upperarm_r"]:
+		var ua := _attach_bone_node(u_bone)
+		if ua:
+			_add_bone_cyl(ua, Vector3(0.0, 0.08, 0.0), 0.082, 0.092, 0.19, _garment_mat, Vector3.ONE, Vector3.ZERO, 10)
 
-	if skeleton.find_bone("pelvis") >= 0:
-		var waist_attach := BoneAttachment3D.new()
-		waist_attach.bone_name = "pelvis"
-		skeleton.add_child(waist_attach)
-		var sash := MeshInstance3D.new()
-		var belt := CylinderMesh.new()
-		belt.top_radius = 0.155
-		belt.bottom_radius = 0.155
-		belt.height = 0.055
-		belt.material = _marker_mat
-		sash.mesh = belt
-		sash.position = Vector3(0, 0.06, 0)
-		sash.scale = Vector3(1.12, 1.0, 0.86)
-		waist_attach.add_child(sash)
-		_marker_meshes.append(sash)
+	# Stylized gi trousers (hakama-inspired tapered thighs & calf wraps)
+	for thigh_bone in ["thigh_l", "thigh_r"]:
+		var th := _attach_bone_node(thigh_bone)
+		if th:
+			_add_bone_cyl(th, Vector3(0.0, 0.19, 0.0), 0.104, 0.124, 0.39, _pants_mat, Vector3.ONE, Vector3.ZERO, 10)
+	for calf_bone in ["calf_l", "calf_r"]:
+		var cf := _attach_bone_node(calf_bone)
+		if cf:
+			_add_bone_cyl(cf, Vector3(0.0, 0.13, 0.0), 0.078, 0.096, 0.27, _pants_mat, Vector3.ONE, Vector3.ZERO, 10)
+			_add_bone_cyl(cf, Vector3(0.0, 0.30, 0.0), 0.068, 0.072, 0.12, _wrap_mat, Vector3.ONE, Vector3.ZERO, 10)
 
-		# Two short hanging belt ends in front of waist
-		for side: float in [-1.0, 1.0]:
-			var end_strip := MeshInstance3D.new()
-			var sbox := BoxMesh.new()
-			sbox.size = Vector3(0.040, 0.18, 0.015)
-			sbox.material = _marker_mat
-			end_strip.mesh = sbox
-			end_strip.position = Vector3(0.036 * side, -0.075, 0.118)
-			end_strip.rotation_degrees = Vector3(4.0, 0.0, 8.0 * side)
-			waist_attach.add_child(end_strip)
-			_marker_meshes.append(end_strip)
+	# Forearm bracers / cloth wrist wraps
+	for arm_bone in ["lowerarm_l", "lowerarm_r"]:
+		var la := _attach_bone_node(arm_bone)
+		if la:
+			_add_bone_cyl(la, Vector3(0.0, 0.19, 0.0), 0.056, 0.062, 0.15, _wrap_mat, Vector3.ONE, Vector3.ZERO, 10)
 
-	# Hand/wrist wraps on hand_l and hand_r
+	# Hand wraps on hands
 	for hand_bone in ["hand_l", "hand_r"]:
-		if skeleton.find_bone(hand_bone) >= 0:
-			var hand_attach := BoneAttachment3D.new()
-			hand_attach.bone_name = hand_bone
-			skeleton.add_child(hand_attach)
-			var wrap := MeshInstance3D.new()
-			var wcyl := CylinderMesh.new()
-			wcyl.top_radius = 0.048
-			wcyl.bottom_radius = 0.048
-			wcyl.height = 0.10
-			wcyl.radial_segments = 10
-			wcyl.material = _wrap_mat
-			wrap.mesh = wcyl
-			wrap.position = Vector3(0.0, 0.02, 0.0)
-			hand_attach.add_child(wrap)
-			_marker_meshes.append(wrap)
+		var hb := _attach_bone_node(hand_bone)
+		if hb:
+			_add_bone_cyl(hb, Vector3(0.0, 0.02, 0.0), 0.054, 0.054, 0.10, _wrap_mat, Vector3.ONE, Vector3.ZERO, 10)
+
+	# Dark cloth martial-arts shoes / tabi
+	for foot_bone in ["foot_l", "foot_r"]:
+		var ft := _attach_bone_node(foot_bone)
+		if ft:
+			_add_bone_box(ft, Vector3(0.0, 0.075, -0.015), Vector3(0.096, 0.18, 0.088), _wrap_mat)
+
+	# Stylized eyes/brow strip on head so facing reads immediately
+	var head := _attach_bone_node("Head")
+	if head:
+		_add_bone_box(head, Vector3(0.0, 0.052, 0.108), Vector3(0.12, 0.022, 0.024), _feature_mat)
+		_add_bone_cyl(head, Vector3(0.0, 0.122, -0.008), 0.108, 0.118, 0.095, _hair_mat, Vector3(1.0, 1.0, 1.06))
+
+
+func _attach_team_markers(_accent: Color) -> void:
+	var head_attach := _attach_bone_node("Head")
+	if head_attach:
+		_add_bone_cyl(head_attach, Vector3(0.0, 0.085, 0.006), 0.122, 0.122, 0.036, _marker_mat)
+		for side: float in [-1.0, 1.0]:
+			_add_bone_box(head_attach, Vector3(0.035 * side, 0.055, -0.17), Vector3(0.035, 0.012, 0.22),
+				_marker_mat, Vector3(-26.0, 16.0 * side, 0.0))
+
+	var waist_attach := _attach_bone_node("pelvis")
+	if waist_attach:
+		# Lower gi skirt flap over pelvis/hips
+		_add_bone_cyl(waist_attach, Vector3(0.0, 0.01, 0.0), 0.178, 0.186, 0.17, _garment_mat, Vector3(1.16, 1.0, 0.92))
+		# Obi sash belt
+		_add_bone_cyl(waist_attach, Vector3(0.0, 0.072, 0.0), 0.182, 0.182, 0.064, _marker_mat, Vector3(1.20, 1.0, 0.94))
+		# Belt knot & trailing ends
+		_add_bone_box(waist_attach, Vector3(0.0, 0.068, 0.168), Vector3(0.074, 0.052, 0.05), _marker_mat)
+		for side: float in [-1.0, 1.0]:
+			_add_bone_box(waist_attach, Vector3(0.038 * side, -0.065, 0.162), Vector3(0.040, 0.19, 0.015),
+				_marker_mat, Vector3(6.0, 0.0, 10.0 * side))
+
+
+func _attach_style_props() -> void:
+	_style_nodes.clear()
+	for s_name in ["player", "novice", "guard", "master", "shadow", "champion"]:
+		_style_nodes[s_name] = []
+
+	var head := _attach_bone_node("Head")
+	var torso := _attach_bone_node("spine_02")
+	var neck := _attach_bone_node("spine_03")
+	var cl_l := _attach_bone_node("clavicle_l")
+	var cl_r := _attach_bone_node("clavicle_r")
+
+	# Player: tied martial-arts topknot bun
+	if head:
+		var bun := _add_bone_cyl(head, Vector3(0.0, 0.185, -0.045), 0.042, 0.032, 0.07, _hair_mat, Vector3.ONE, Vector3(-24.0, 0.0, 0.0), 10)
+		_style_nodes["player"].append(bun)
+		var bun_tie := _add_bone_cyl(head, Vector3(0.0, 0.16, -0.03), 0.038, 0.038, 0.018, _marker_mat, Vector3.ONE, Vector3(-24.0, 0.0, 0.0), 10)
+		_style_nodes["player"].append(bun_tie)
+
+	# Novice: messy hair tuft
+	if head:
+		var tuft := _add_bone_box(head, Vector3(0.0, 0.17, 0.02), Vector3(0.08, 0.055, 0.10), _hair_mat, Vector3(-18.0, 0.0, 0.0))
+		_style_nodes["novice"].append(tuft)
+
+	# Guard: heavy iron shoulder pauldrons
+	for cl in [cl_l, cl_r]:
+		if cl:
+			var pad := _add_bone_box(cl, Vector3(0.0, 0.11, 0.0), Vector3(0.14, 0.075, 0.15), _wrap_mat)
+			_style_nodes["guard"].append(pad)
+			var trim := _add_bone_box(cl, Vector3(0.0, 0.148, 0.0), Vector3(0.145, 0.02, 0.155), _marker_mat)
+			_style_nodes["guard"].append(trim)
+
+	# Iron Master: broad crimson haori shoulder mantle + jaw mask
+	if head:
+		var mask := _add_bone_box(head, Vector3(0.0, -0.015, 0.078), Vector3(0.135, 0.068, 0.085), _wrap_mat)
+		_style_nodes["master"].append(mask)
+	if neck:
+		var mantle := _add_bone_box(neck, Vector3(0.0, 0.06, -0.01), Vector3(0.42, 0.11, 0.24), _garment_mat)
+		_style_nodes["master"].append(mantle)
+		var m_trim := _add_bone_box(neck, Vector3(0.0, 0.112, -0.01), Vector3(0.43, 0.024, 0.25), _marker_mat)
+		_style_nodes["master"].append(m_trim)
+
+	# Shadow Dancer: wide conical bamboo straw hat (kasa) + neck scarf
+	if head:
+		var kasa := _add_bone_cyl(head, Vector3(0.0, 0.165, 0.0), 0.045, 0.30, 0.125, _wrap_mat, Vector3.ONE, Vector3.ZERO, 16)
+		_style_nodes["shadow"].append(kasa)
+		var kasa_rim := _add_bone_cyl(head, Vector3(0.0, 0.105, 0.0), 0.305, 0.312, 0.018, _marker_mat, Vector3.ONE, Vector3.ZERO, 16)
+		_style_nodes["shadow"].append(kasa_rim)
+	if neck:
+		var scarf := _add_bone_cyl(neck, Vector3(0.0, 0.07, 0.0), 0.12, 0.13, 0.09, _marker_mat, Vector3(1.1, 1.0, 1.1))
+		_style_nodes["shadow"].append(scarf)
+		var scarf_tail := _add_bone_box(neck, Vector3(0.0, -0.06, -0.17), Vector3(0.09, 0.34, 0.02), _marker_mat, Vector3(26.0, 0.0, 0.0))
+		_style_nodes["shadow"].append(scarf_tail)
+
+	# Grand Champion: gilded horned crown + wide obsidian-gold pauldrons
+	if head:
+		var crown := _add_bone_cyl(head, Vector3(0.0, 0.165, 0.0), 0.138, 0.118, 0.065, _marker_mat, Vector3.ONE, Vector3.ZERO, 8)
+		_style_nodes["champion"].append(crown)
+		for side: float in [-1.0, 1.0]:
+			var horn := _add_bone_box(head, Vector3(0.128 * side, 0.245, 0.02), Vector3(0.032, 0.15, 0.032),
+				_marker_mat, Vector3(-12.0, 0.0, -30.0 * side))
+			_style_nodes["champion"].append(horn)
+	if torso:
+		var robe_back := _add_bone_box(torso, Vector3(0.0, -0.04, -0.165), Vector3(0.32, 0.42, 0.03), _wrap_mat, Vector3(6.0, 0.0, 0.0))
+		_style_nodes["champion"].append(robe_back)
+	for cl in [cl_l, cl_r]:
+		if cl:
+			var gpad := _add_bone_box(cl, Vector3(0.0, 0.115, 0.0), Vector3(0.16, 0.085, 0.17), _wrap_mat)
+			_style_nodes["champion"].append(gpad)
+			var gtrim := _add_bone_box(cl, Vector3(0.0, 0.16, 0.0), Vector3(0.165, 0.025, 0.175), _marker_mat)
+			_style_nodes["champion"].append(gtrim)
+
+
+func _set_style(style_name: String) -> void:
+	for k in _style_nodes:
+		var vis: bool = (str(k) == style_name)
+		for node in _style_nodes[k]:
+			(node as MeshInstance3D).visible = vis
 
 
 func _attach_contact_shadow() -> void:
@@ -248,16 +384,25 @@ func _init_flash_materials() -> void:
 func apply_profile(visual: Dictionary) -> void:
 	if rig_root:
 		rig_root.scale = Vector3.ONE * float(visual.get("scale", 1.0))
-	if _body_mat and visual.has("body"):
-		_body_mat.albedo_color = visual["body"]
+	if _body_mat:
+		_body_mat.albedo_color = visual.get("skin", Color("d8a986") if _is_player else Color("cfa07e"))
+	if _garment_mat and visual.has("body"):
+		_garment_mat.albedo_color = visual["body"]
+	if _pants_mat and visual.has("pants"):
+		_pants_mat.albedo_color = visual["pants"]
+	if _joint_mat and visual.has("pants"):
+		_joint_mat.albedo_color = visual["pants"]
 	var accent_col: Variant = visual.get("accent", visual.get("joint", null))
 	if accent_col != null:
-		if _joint_mat:
-			_joint_mat.albedo_color = accent_col
 		if _marker_mat:
 			_marker_mat.albedo_color = accent_col
+		if not visual.has("pants") and _joint_mat:
+			_joint_mat.albedo_color = accent_col
 	if _wrap_mat:
 		_wrap_mat.albedo_color = visual.get("wrap", Color("2b2b33"))
+	if _hair_mat:
+		_hair_mat.albedo_color = visual.get("hair", Color("1d1a1f"))
+	_set_style(str(visual.get("style", "player" if _is_player else "novice")))
 
 
 func set_flash(on: bool, tier: String = "Clean Hit") -> void:

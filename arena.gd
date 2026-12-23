@@ -24,6 +24,13 @@ var impact_duration := 0.20
 var _cam_punch := Vector3.ZERO
 var _cam_roll := 0.0
 var _fov_kick := 0.0
+var _orbit_yaw := 0.0
+var _orbit_pitch := 0.0
+var _target_yaw := 0.0
+var _target_pitch := 0.0
+var _parallax_yaw := 0.0
+var _parallax_pitch := 0.0
+var _title_drift_t := 0.0
 
 
 func block(at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
@@ -294,21 +301,49 @@ func reset_camera() -> void:
 	_cam_punch = Vector3.ZERO
 	_cam_roll = 0.0
 	_fov_kick = 0.0
+	_target_yaw = 0.0
+	_target_pitch = 0.0
+	_parallax_yaw = 0.0
+	_parallax_pitch = 0.0
 
 
-func frame_fighters(p0: Vector3, p1: Vector3, deciding: bool, shake: float, delta: float) -> void:
+func orbit_by(rel: Vector2) -> void:
+	_target_yaw = clampf(_target_yaw - rel.x * 0.0045, -0.52, 0.52)
+	_target_pitch = clampf(_target_pitch + rel.y * 0.0032, -0.14, 0.24)
+
+
+func set_mouse_parallax(norm_pos: Vector2) -> void:
+	# norm_pos in [-1, 1] relative to viewport center
+	_parallax_yaw = clampf(-norm_pos.x * 0.16, -0.18, 0.18)
+	_parallax_pitch = clampf(norm_pos.y * 0.08, -0.09, 0.10)
+
+
+func frame_fighters(p0: Vector3, p1: Vector3, deciding: bool, shake: float, delta: float, title_mode: bool = false) -> void:
 	var mid := (p0 + p1) * 0.5
 	var sep := p0.distance_to(p1)
 	var dist := clampf(sep * 1.45 + 3.6, 5.2, 8.0)
-	var target_fov := (27.5 if deciding else 30.5) + _fov_kick
+	var target_fov := (31.0 if title_mode else (28.0 if deciding else 30.5)) + _fov_kick
 	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 8.0, 0.0, 1.0))
 
-	var target_pos := Vector3(
-		clampf(mid.x, -2.8, 2.8),
-		lerpf(2.05, 2.55, clampf((dist - 5.2) / 2.8, 0.0, 1.0)),
-		clampf(mid.z, -1.2, 1.2) + dist
-	)
-	var look_target := Vector3(clampf(mid.x, -2.8, 2.8), 0.96, clampf(mid.z, -1.2, 1.2))
+	var aim_yaw := _target_yaw + _parallax_yaw
+	var aim_pitch := _target_pitch + _parallax_pitch
+	if title_mode:
+		_title_drift_t += delta
+		aim_yaw += sin(_title_drift_t * 0.35) * 0.24
+		aim_pitch += cos(_title_drift_t * 0.24) * 0.04 + 0.04
+		dist = 6.2
+	_orbit_yaw = lerpf(_orbit_yaw, aim_yaw, clampf(delta * 6.0, 0.0, 1.0))
+	_orbit_pitch = lerpf(_orbit_pitch, aim_pitch, clampf(delta * 6.0, 0.0, 1.0))
+
+	var base_y := lerpf(2.00, 2.50, clampf((dist - 5.2) / 2.8, 0.0, 1.0))
+	var look_target := Vector3(clampf(mid.x, -2.8, 2.8) + (-0.68 if title_mode else 0.0), 0.96, clampf(mid.z, -1.2, 1.2))
+	var rel := Vector3(0.0, base_y - look_target.y, dist)
+	rel = rel.rotated(Vector3.RIGHT, -_orbit_pitch)
+	rel = rel.rotated(Vector3.UP, _orbit_yaw)
+	var target_pos := look_target + rel
+	target_pos.y = maxf(target_pos.y, 0.85)
+	target_pos.z = maxf(target_pos.z, 2.4)
+
 	var smooth := clampf(delta * 10.0, 0.0, 1.0)
 	var base_pos := camera.position.lerp(target_pos, smooth)
 	if shake > 0.001:

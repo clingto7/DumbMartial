@@ -48,7 +48,8 @@ func test_sfx_bank_and_pixel_stage_work_in_live_scene_with_zero_orphans() -> voi
 	await runner.simulate_key_pressed(KEY_M)
 	assert_bool(game.sfx.muted).is_equal(not before_mute)
 
-	# Run 1 Beat to KO -> enter Replay via SPACE -> exit Replay via SPACE
+	# Start Fight 1 from Title screen, run 1 Beat to KO -> enter Replay via SPACE -> exit Replay via SPACE
+	await runner.simulate_key_pressed(KEY_R)
 	game.beat.units[1].hp = 1
 	game.beat.units[0].force = 20
 	await runner.simulate_key_pressed(KEY_1)
