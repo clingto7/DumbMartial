@@ -1,6 +1,6 @@
 extends RefCounted
 
-const MAX_RECORD_TICK := 34
+const MAX_RECORD_TICK := 45
 
 var beats: Array[Dictionary] = []
 var playing := false
@@ -31,16 +31,16 @@ func set_moves(m0: String, m1: String) -> void:
 		beats[-1]["moves"] = [m0, m1]
 
 
-func record_tick(tick: int, units: Array, reactions: Array, hit_events: Array) -> void:
+func record_tick(tick: int, pos_pair: Array, postures: Array, reactions: Array, hit_events: Array) -> void:
 	if beats.is_empty() or tick > MAX_RECORD_TICK:
 		return
-	if units.size() < 2 or reactions.size() < 2:
+	if pos_pair.size() < 2 or postures.size() < 2 or reactions.size() < 2:
 		return
 	var frames: Array = beats[-1]["frames"]
 	frames.append({
 		"tick": tick,
-		"pos": [units[0].pos, units[1].pos],
-		"postures": [units[0].posture, units[1].posture],
+		"pos": [pos_pair[0], pos_pair[1]],
+		"postures": [postures[0], postures[1]],
 		"reactions": [reactions[0], reactions[1]],
 		"hits": hit_events.duplicate(true),
 	})

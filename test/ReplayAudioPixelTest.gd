@@ -11,20 +11,25 @@ func test_replay_records_and_steps_full_speed_without_leaking_state() -> void:
 	rec.begin_beat(b.units)
 	b.commit(Beat.JAB, Beat.SWEEP)
 	rec.set_moves(b.units[0].move, b.units[1].move)
-	for t in range(1, 30):
+	for t in range(1, 46):
 		b.advance()
-		rec.record_tick(t, b.units, ["", ""], [])
+		rec.record_tick(t, [b.units[0].pos, b.units[1].pos], [b.units[0].posture, b.units[1].posture], ["", ""], [])
 	assert_bool(rec.has_frames()).is_true()
 	assert_int(rec.beat_count()).is_equal(1)
 	assert_bool(rec.start_playback()).is_true()
 
 	var frames_played := 0
+	var first_pos := Vector2.ZERO
+	var last_pos := Vector2.ZERO
 	while true:
 		var step := rec.step_playback()
 		if not step.get("active", false):
 			break
+		if frames_played == 0:
+			first_pos = step.pos[0]
+		last_pos = step.pos[0]
 		frames_played += 1
-	assert_int(frames_played).is_equal(29)
+	assert_int(frames_played).is_equal(45)
 	assert_bool(rec.playing).is_false()
 
 

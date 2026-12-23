@@ -29,7 +29,9 @@ func test_live_dice_roll_animation_and_freeze_frame_preview() -> void:
 
 	assert_str(game.phase).is_equal("DecisionWindow")
 	assert_bool(game.hud._odds_panel.visible).is_true()
-	assert_bool(game.arena.ghost_root.visible).is_true()
+	assert_bool(game.hud._matchup_panel.visible).is_true()
+	assert_bool(game.ghosts[0].visible).is_true()
+	assert_bool(game.ghosts[1].visible).is_true()
 
 	# Cycle previewed move via Right key before committing
 	var prev_sel: int = game.selected_move
@@ -49,3 +51,28 @@ func test_live_dice_roll_animation_and_freeze_frame_preview() -> void:
 	assert_bool(game.hud.is_dice_rolling()).is_false()
 	await get_tree().process_frame
 	assert_str(game.phase).is_equal("Choreography")
+
+
+func test_spatial_preview_and_speed_interrupt_never_touch_rng() -> void:
+	var b := Beat.new(77)
+	var rng_before := b.rng.state
+	var jab_vs_sweep: Dictionary = b.preview_spatial_matchup(Beat.JAB, Beat.SWEEP)
+	assert_str(jab_vs_sweep.label).contains("INTERRUPT")
+	var slide_vs_cross: Dictionary = b.preview_spatial_matchup(Beat.SLIDE, Beat.CROSS)
+	assert_str(slide_vs_cross.label).contains("DUCK")
+	var left_vs_hook: Dictionary = b.preview_spatial_matchup("Left", Beat.HOOK)
+	assert_str(left_vs_hook.label).contains("HOOK")
+	assert_int(b.rng.state).is_equal(rng_before)
+
+	# Off-Balance adds +4F startup penalty.
+	var slow_b := Beat.new(77)
+	slow_b.units[0].posture = "Off-Balance"
+	assert_int(slow_b.effective_tick(0, Beat.JAB)).is_equal(22)
+
+	# Faster Clean Hit interrupts slower Low Sweep (no second hit landed).
+	var int_b := Beat.new(12)
+	int_b.units[0].force = 12
+	int_b.units[1].force = 12
+	var hits := int_b.simulate(Beat.JAB, Beat.SWEEP)
+	assert_array(hits).has_size(1)
+	assert_bool(bool(hits[0].get("interrupted", false))).is_true()

@@ -89,6 +89,40 @@ func setup(player: bool) -> void:
 	pose("", "Stable", 0.0, "")
 
 
+func setup_ghost(player: bool) -> void:
+	_is_player = player
+	rig_root = Node3D.new()
+	add_child(rig_root)
+	rig_root.rotation.y = PI
+
+	rig = RIG_SCENE.instantiate()
+	rig_root.add_child(rig)
+
+	var players := rig.find_children("*", "AnimationPlayer", true, false)
+	var skeletons := rig.find_children("*", "Skeleton3D", true, false)
+	if players.is_empty() or skeletons.is_empty():
+		return
+	anim_player = players[0]
+	skeleton = skeletons[0]
+	anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+
+	var gmat := StandardMaterial3D.new()
+	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gmat.albedo_color = Color(0.24, 0.94, 0.90, 0.36) if player else Color(1.0, 0.34, 0.30, 0.34)
+	_body_mat = gmat
+	_joint_mat = gmat
+	_rig_meshes.clear()
+	for mesh_node in rig.find_children("*", "MeshInstance3D", true, false):
+		var mi := mesh_node as MeshInstance3D
+		if not mi:
+			continue
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = gmat
+		_rig_meshes.append(mi)
+	visible = false
+
+
 func _make_toon_mat(color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color

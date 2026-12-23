@@ -85,6 +85,8 @@ var _selected_move_idx := 0
 
 var _odds_panel: Panel
 var _odds_label: Label
+var _matchup_panel: Panel
+var _matchup_label: Label
 
 var _telegraph_box: Panel
 var _telegraph_label: Label
@@ -170,6 +172,12 @@ func _build_combat_hud() -> void:
 	_stage_card_label = _label_in(_combat_root, Rect2(0, 296, 1280, 56), "", 26, GOLD)
 	_stage_card_box.visible = false
 	_stage_card_label.visible = false
+
+	# Non-spoiler spatial & speed matchup causal badge (Scheme A+B)
+	_matchup_panel = _styled_panel(_combat_root, Rect2(430, 582, 420, 26), _panel_style(Color("#0d121de8"), CYAN, 1, 2))
+	_matchup_label = _label_in(_combat_root, Rect2(440, 582, 400, 26), "", 12, CYAN)
+	_matchup_panel.visible = false
+	_matchup_label.visible = false
 
 	# Compact Disco-Elysium check odds badge above the move strip
 	_odds_panel = _styled_panel(_combat_root, Rect2(430, 614, 420, 28), _panel_style(Color("#0d121de0"), GOLD, 1, 2))
@@ -436,6 +444,24 @@ func set_stage_name(stage_name: String) -> void:
 	_stage_name = stage_name
 
 
+func set_matchup_badge(text: String, kind: String, show: bool) -> void:
+	_matchup_panel.visible = show and not text.is_empty()
+	_matchup_label.visible = show and not text.is_empty()
+	if show and not text.is_empty():
+		var col := CYAN
+		match kind:
+			"win":
+				col = CYAN
+			"danger":
+				col = CORAL
+			"trade":
+				col = GOLD
+			_:
+				col = MUTED
+		_matchup_label.text = text
+		_matchup_label.add_theme_color_override("font_color", col)
+
+
 func set_selected_move(index: int, move_name: String, check_info: Dictionary, deciding: bool) -> void:
 	_selected_move_idx = index
 	for i in _move_bgs.size():
@@ -646,6 +672,8 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 	if not deciding:
 		_odds_panel.visible = false
 		_odds_label.visible = false
+		_matchup_panel.visible = false
+		_matchup_label.visible = false
 
 
 func countdown(_fraction: float) -> void:

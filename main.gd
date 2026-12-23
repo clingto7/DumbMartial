@@ -12,6 +12,7 @@ var pixel_stage
 var replay
 var run
 var fighters := []
+var ghosts := []
 var hud
 var beat
 
@@ -58,6 +59,11 @@ func _ready() -> void:
 		add_child(fighter)
 		fighter.setup(i == 0)
 		fighters.append(fighter)
+
+		var ghost := preload("res://fighter.gd").new()
+		add_child(ghost)
+		ghost.setup_ghost(i == 0)
+		ghosts.append(ghost)
 
 	hud = preload("res://hud.gd").new()
 	add_child(hud)
@@ -125,6 +131,8 @@ func show_title() -> void:
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
+	_hide_ghosts()
+	_hide_ghosts()
 	vfx.reset()
 	run = Run.new(run_seed if run_seed else randi(), deck_mode)
 	beat = run.beat
@@ -239,6 +247,7 @@ func start_replay() -> void:
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
+	_hide_ghosts()
 
 
 func _stop_replay() -> void:
@@ -284,6 +293,7 @@ func restart() -> void:
 	arena.impact_root.visible = false
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
+	_hide_ghosts()
 	vfx.reset()
 	for fighter in fighters:
 		fighter.visual_offset = Vector3.ZERO
@@ -357,19 +367,39 @@ func opening() -> void:
 	_update_move_preview()
 
 
+func _hide_ghosts() -> void:
+	for g in ghosts:
+		g.visible = false
+
+
 func _update_move_preview() -> void:
 	if phase != "DecisionWindow" or run.hand.is_empty():
 		arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 		arena.set_ghost(Vector2.ZERO, false)
+		_hide_ghosts()
+		hud.set_matchup_badge("", "neutral", false)
 		return
 	var idx := clampi(selected_move, 0, run.hand.size() - 1)
 	var move_name := str(run.hand[idx])
 	var p0: Dictionary = beat.units[0]
 	var info: Dictionary = Beat.move_check_info(p0, move_name)
-	var end_pos: Vector2 = beat.preview_endpoint(0, move_name)
-	arena.set_player_preview(end_pos, p0.facing, move_name, true)
-	arena.set_ghost(end_pos, end_pos.distance_to(p0.pos) > 0.08 or move_name in Beat.STRIKES)
+	var matchup: Dictionary = beat.preview_spatial_matchup(move_name, intent)
+	var c_pos: Array = matchup.contact_pos
+	var c_tick: float = float(matchup.contact_tick)
+
+	arena.set_player_preview(c_pos[0], matchup.p_facing, move_name, true)
+	arena.set_ghost(Vector2.ZERO, false)
+	# Pose dual translucent 3D skeletal ghosts right at the predicted contact frame!
+	for i in 2:
+		var g = ghosts[i]
+		var mv: String = move_name if i == 0 else intent
+		var fdir: Vector2 = matchup.p_facing if i == 0 else matchup.e_facing
+		g.visible = true
+		g.position = Vector3(c_pos[i].x, 0.0, c_pos[i].y)
+		g.rotation.y = atan2(-fdir.x, -fdir.y)
+		g.pose(mv, beat.units[i].posture, c_tick, "")
 	hud.set_selected_move(idx, move_name, info, true)
+	hud.set_matchup_badge(str(matchup.label), str(matchup.kind), true)
 
 
 func refresh() -> void:
@@ -493,6 +523,8 @@ func choose(index: int) -> void:
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
+	_hide_ghosts()
+	_hide_ghosts()
 	hud.clear_stage_card()
 	hud.set_telegraph("")
 	hud.set_selected_move(selected_move, picked_move, {}, false)
@@ -701,7 +733,7 @@ func _physics_process(delta: float) -> void:
 		arena.set_postures(beat.units)
 		describe()
 
-	replay.record_tick(t_val, beat.units, reactions, frame_hit_events)
+	replay.record_tick(t_val, positions, postures, reactions, frame_hit_events)
 	for i in 2:
 		fighters[i].pose(moves[i], postures[i], float(t_val), reactions[i])
 		var mv: String = moves[i]
@@ -736,6 +768,8 @@ func describe() -> void:
 			extra += " (Counter -%dP)" % int(hit.counter_damage)
 		if int(hit.get("heal", 0)) > 0:
 			extra += " (+%dP)" % int(hit.heal)
+		if bool(hit.get("interrupted", false)):
+			extra += " [INTERRUPT]"
 		lines.append("%s %s · %s · %s%s%s" % [
 			"P1" if hit.attacker == 0 else "P2", hit.move, hit.math, hit.tier, loss, extra])
 	var a: Dictionary = beat.units[0]

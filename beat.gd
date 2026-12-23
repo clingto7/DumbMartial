@@ -251,12 +251,138 @@ func preview_endpoint(i: int, move_name: String) -> Vector2:
 	return (u.pos + delta).clamp(-LIMIT, LIMIT)
 
 
+func preview_spatial_matchup(player_move: String, enemy_move: String) -> Dictionary:
+	# Pure spatial & frame-speed preview (never touches rng or leaks dice rolls).
+	var p_copy: Dictionary = units[0].duplicate(true)
+	var e_copy: Dictionary = units[1].duplicate(true)
+	var tmp = get_script().new(1)
+	tmp.units = [p_copy, e_copy]
+	tmp.begin()
+	tmp.commit(player_move, enemy_move)
+	# Force clean PASS execution so preview strictly represents spatial + speed matchup.
+	tmp.last_exec = [{"tier": "PASS"}, {"tier": "PASS"}]
+
+	var first_hit_tick := -1
+	var p_hits := false
+	var e_hits := false
+	var p_hit_tick := -1
+	var e_hit_tick := -1
+	var p_ducked := false
+	var p_evaded := false
+	var e_evaded := false
+	var contact_pos := [tmp.units[0].pos, tmp.units[1].pos]
+	var peak_tick := 20
+
+	if player_move in STRIKES:
+		peak_tick = int(STRIKES[player_move].tick)
+	elif enemy_move in STRIKES:
+		peak_tick = int(STRIKES[enemy_move].tick)
+
+	for _t in 36:
+		tmp.advance()
+		var h0: bool = tmp.can_hit(0)
+		var h1: bool = tmp.can_hit(1)
+		if h0 and not p_hits:
+			p_hits = true
+			p_hit_tick = tmp.elapsed
+			if first_hit_tick < 0:
+				first_hit_tick = tmp.elapsed
+				contact_pos = [tmp.units[0].pos, tmp.units[1].pos]
+		if h1 and not e_hits:
+			e_hits = true
+			e_hit_tick = tmp.elapsed
+			if first_hit_tick < 0:
+				first_hit_tick = tmp.elapsed
+				contact_pos = [tmp.units[0].pos, tmp.units[1].pos]
+		if tmp.elapsed == peak_tick and first_hit_tick < 0:
+			contact_pos = [tmp.units[0].pos, tmp.units[1].pos]
+		if tmp.active(0) and not h0 and e_copy.move in ["Left", "Right", ROLL, SLIDE]:
+			e_evaded = true
+		if tmp.active(1) and not h1 and p_copy.move in ["Left", "Right", ROLL, SLIDE]:
+			p_evaded = true
+			if STRIKES[enemy_move].get("high", false) and p_copy.move == SLIDE:
+				p_ducked = true
+
+	var p_spd := effective_tick(0, player_move)
+	var e_spd := effective_tick(1, enemy_move)
+	var label := "NEUTRAL"
+	var kind := "neutral"
+	if p_hits and e_hits:
+		var delta_f := e_hit_tick - p_hit_tick
+		if delta_f >= 3:
+			label = "INTERRUPT · FASTER %dF" % delta_f
+			kind = "win"
+		elif delta_f <= -3:
+			label = "OUTSPED · SLOWER %dF" % (-delta_f)
+			kind = "danger"
+		else:
+			label = "TRADE · SIMULTANEOUS"
+			kind = "trade"
+	elif p_hits and not e_hits:
+		if p_ducked:
+			label = "DUCK COUNTER · HIGH EVADED"
+			kind = "win"
+		elif p_evaded:
+			label = "EVADE + HIT"
+			kind = "win"
+		elif enemy_move == GUARD:
+			label = "VS GUARD · BREAK TEST"
+			kind = "trade"
+		else:
+			label = "CLEAN OPENING · HIT"
+			kind = "win"
+	elif e_hits and not p_hits:
+		if player_move in ["Left", "Right"] and enemy_move == HOOK:
+			label = "CAUGHT BY WIDE HOOK"
+			kind = "danger"
+		elif player_move == GUARD:
+			label = "BLOCK / PARRY CHECK"
+			kind = "neutral"
+		else:
+			label = "DANGER · OPPONENT HITS"
+			kind = "danger"
+	elif p_ducked:
+		label = "DUCKS HIGH · NO HIT"
+		kind = "win"
+	elif p_evaded:
+		label = "EVADES · NO HIT"
+		kind = "win"
+	elif player_move in STRIKES or enemy_move in STRIKES:
+		label = "OUT OF REACH · WHIFF"
+		kind = "neutral"
+
+	return {
+		"label": label,
+		"kind": kind,
+		"p_hits": p_hits,
+		"e_hits": e_hits,
+		"p_tick": p_spd,
+		"e_tick": e_spd,
+		"contact_tick": first_hit_tick if first_hit_tick > 0 else peak_tick,
+		"contact_pos": contact_pos,
+		"p_facing": tmp.units[0].facing,
+		"e_facing": tmp.units[1].facing,
+		"p_height": ("HIGH" if STRIKES[player_move].get("high", false) else "LOW/MID") if player_move in STRIKES else "NONE",
+		"e_height": ("HIGH" if STRIKES[enemy_move].get("high", false) else "LOW/MID") if enemy_move in STRIKES else "NONE",
+	}
+
+
+func effective_tick(i: int, move_name: String) -> int:
+	if not (move_name in STRIKES):
+		return 0
+	var base := int(STRIKES[move_name].tick)
+	# Off-Balance fighters lose 4 frames of startup speed (clear tactical carryover).
+	if str(units[i].get("before", units[i].get("posture", "Stable"))) == "Off-Balance":
+		return base + 4
+	return base
+
+
 func active(i: int) -> bool:
 	var move: String = units[i].move
 	var exec_tier: String = str(last_exec[i].get("tier", "PASS")) if last_exec[i] is Dictionary else "PASS"
 	if exec_tier == "FUMBLE":
 		return false
-	return move in STRIKES and elapsed == STRIKES[move].tick and not resolved[i]
+	return move in STRIKES and elapsed == effective_tick(i, move) and not resolved[i]
 
 
 func can_hit(i: int) -> bool:
@@ -397,6 +523,12 @@ func resolve_tick(hits: Array) -> void:
 			resolved[1 - i] = true
 		if int(attacker.hp) == 0:
 			resolved[i] = true
+		# Scheme B: Faster Clean Hit / Guard Break interrupts a slower opponent strike (>=3F later).
+		if hit.tier in ["Clean Hit", "Guard Break"] and defender.move in STRIKES and not resolved[1 - i]:
+			var def_tick := effective_tick(1 - i, defender.move)
+			if def_tick - elapsed >= 3:
+				hit["interrupted"] = true
+				resolved[1 - i] = true
 		contacts.append(hit)
 
 
