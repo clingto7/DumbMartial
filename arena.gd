@@ -13,6 +13,8 @@ var telegraph_mat := StandardMaterial3D.new()
 var preview_node := Node3D.new()
 var preview_mesh := MeshInstance3D.new()
 var preview_mat := StandardMaterial3D.new()
+var ghost_root := Node3D.new()
+var ghost_mat := StandardMaterial3D.new()
 var posture_rings: Array[MeshInstance3D] = []
 var posture_mats: Array[StandardMaterial3D] = []
 var impact_root := Node3D.new()
@@ -31,6 +33,11 @@ var _target_pitch := 0.0
 var _parallax_yaw := 0.0
 var _parallax_pitch := 0.0
 var _title_drift_t := 0.0
+var _cut_active := false
+var _cut_yaw := 0.0
+var _cut_pitch := 0.0
+var _cut_dist := 5.2
+var _cut_fov := 27.0
 
 
 func block(at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
@@ -89,8 +96,45 @@ func _ready() -> void:
 
 	_setup_telegraph_corridor()
 	_setup_player_preview()
+	_setup_ghost_preview()
 	_setup_posture_rings()
 	_setup_impact_burst()
+
+
+func _setup_ghost_preview() -> void:
+	ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ghost_mat.albedo_color = Color(0.28, 0.94, 0.90, 0.34)
+	add_child(ghost_root)
+
+	var body := MeshInstance3D.new()
+	var caps := CapsuleMesh.new()
+	caps.radius = 0.24
+	caps.height = 1.48
+	caps.material = ghost_mat
+	body.mesh = caps
+	body.position = Vector3(0.0, 0.86, 0.0)
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost_root.add_child(body)
+
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.30
+	torus.outer_radius = 0.38
+	torus.material = ghost_mat
+	ring.mesh = torus
+	ring.position = Vector3(0.0, 0.025, 0.0)
+	ring.scale = Vector3(1.0, 0.12, 1.0)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost_root.add_child(ring)
+	ghost_root.visible = false
+
+
+func set_ghost(pos: Vector2, active: bool, tint: Color = Color(0.28, 0.94, 0.90, 0.34)) -> void:
+	ghost_root.visible = active
+	if active:
+		ghost_root.position = Vector3(pos.x, 0.0, pos.y)
+		ghost_mat.albedo_color = tint
 
 
 func apply_stage(index: int) -> Dictionary:
@@ -308,8 +352,21 @@ func reset_camera() -> void:
 
 
 func orbit_by(rel: Vector2) -> void:
-	_target_yaw = clampf(_target_yaw - rel.x * 0.0045, -0.52, 0.52)
-	_target_pitch = clampf(_target_pitch + rel.y * 0.0032, -0.14, 0.24)
+	# 3x higher free-orbit sensitivity for captured-mouse camera control
+	_target_yaw = clampf(_target_yaw - rel.x * 0.0085, -1.05, 1.05)
+	_target_pitch = clampf(_target_pitch + rel.y * 0.0062, -0.22, 0.42)
+
+
+func set_cut(yaw_offset: float, pitch_offset: float, dist: float, fov: float) -> void:
+	_cut_active = true
+	_cut_yaw = yaw_offset
+	_cut_pitch = pitch_offset
+	_cut_dist = dist
+	_cut_fov = fov
+
+
+func clear_cut() -> void:
+	_cut_active = false
 
 
 func set_mouse_parallax(norm_pos: Vector2) -> void:
@@ -321,19 +378,19 @@ func set_mouse_parallax(norm_pos: Vector2) -> void:
 func frame_fighters(p0: Vector3, p1: Vector3, deciding: bool, shake: float, delta: float, title_mode: bool = false) -> void:
 	var mid := (p0 + p1) * 0.5
 	var sep := p0.distance_to(p1)
-	var dist := clampf(sep * 1.45 + 3.6, 5.2, 8.0)
-	var target_fov := (31.0 if title_mode else (28.0 if deciding else 30.5)) + _fov_kick
-	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 8.0, 0.0, 1.0))
+	var dist := _cut_dist if _cut_active else clampf(sep * 1.45 + 3.6, 5.2, 8.0)
+	var target_fov := (_cut_fov if _cut_active else (31.0 if title_mode else (28.5 if deciding else 30.5))) + _fov_kick
+	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 9.0, 0.0, 1.0))
 
-	var aim_yaw := _target_yaw + _parallax_yaw
-	var aim_pitch := _target_pitch + _parallax_pitch
+	var aim_yaw := _target_yaw + _parallax_yaw + (_cut_yaw if _cut_active else 0.0)
+	var aim_pitch := _target_pitch + _parallax_pitch + (_cut_pitch if _cut_active else 0.0)
 	if title_mode:
 		_title_drift_t += delta
 		aim_yaw += sin(_title_drift_t * 0.35) * 0.24
 		aim_pitch += cos(_title_drift_t * 0.24) * 0.04 + 0.04
 		dist = 6.2
-	_orbit_yaw = lerpf(_orbit_yaw, aim_yaw, clampf(delta * 6.0, 0.0, 1.0))
-	_orbit_pitch = lerpf(_orbit_pitch, aim_pitch, clampf(delta * 6.0, 0.0, 1.0))
+	_orbit_yaw = lerpf(_orbit_yaw, aim_yaw, clampf(delta * 10.0, 0.0, 1.0))
+	_orbit_pitch = lerpf(_orbit_pitch, aim_pitch, clampf(delta * 10.0, 0.0, 1.0))
 
 	var base_y := lerpf(2.00, 2.50, clampf((dist - 5.2) / 2.8, 0.0, 1.0))
 	var look_target := Vector3(clampf(mid.x, -2.8, 2.8) + (-0.68 if title_mode else 0.0), 0.96, clampf(mid.z, -1.2, 1.2))

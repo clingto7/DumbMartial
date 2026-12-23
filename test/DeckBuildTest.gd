@@ -50,9 +50,11 @@ func test_fight2_victory_continues_into_fight3_boss_gauntlet() -> void:
 	# Toggle back to fixed loadout, force Fight 1 -> Upgrade (Draft) -> Fight 2 -> Victory -> Fight 3 Gauntlet
 	await runner.simulate_key_pressed(KEY_D)
 	game.beat.units[1].hp = 1
-	game.beat.units[0].force = 20
+	game.beat.units[0].force = 15
 	await runner.simulate_key_pressed(KEY_1)
-	for tick in 56:
+	game.hud.hide_dice_roll()
+	game._begin_choreography()
+	for _tick in 65:
 		if game.phase == "Upgrade":
 			break
 		await get_tree().physics_frame
@@ -61,9 +63,11 @@ func test_fight2_victory_continues_into_fight3_boss_gauntlet() -> void:
 	assert_int(game.run.fight).is_equal(2)
 
 	game.beat.units[1].hp = 1
-	game.beat.units[0].force = 20
+	game.beat.units[0].force = 15
 	await runner.simulate_key_pressed(KEY_1)
-	for tick in 56:
+	game.hud.hide_dice_roll()
+	game._begin_choreography()
+	for _tick in 65:
 		if game.phase == "Victory":
 			break
 		await get_tree().physics_frame
@@ -71,4 +75,4 @@ func test_fight2_victory_continues_into_fight3_boss_gauntlet() -> void:
 	await runner.simulate_key_pressed(KEY_N)
 	assert_int(game.run.fight).is_equal(3)
 	assert_str(game.run.enemy_name()).is_equal("IRON MASTER")
-	assert_int(game.beat.units[1].force).is_greater_equal(6)
+	assert_int(game.beat.units[1].force).is_greater_equal(5)

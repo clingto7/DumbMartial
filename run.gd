@@ -4,12 +4,15 @@ const Beat = preload("res://beat.gd")
 const EnemyAi = preload("res://enemy_ai.gd")
 const Relics = preload("res://relics.gd")
 
-const UPGRADES := ["+2 Force", "+2 Agility", "+4 Low Sweep"]
+const UPGRADES := ["+1 Force · +1 Grit", "+1 Agility · +1 Insight", "+3 Low Sweep · +1 Insight"]
 const PROFILES := [
 	{
 		"name": "NOVICE BRAWLER",
-		"force": 3,
-		"agility": 3,
+		"max_hp": 3,
+		"force": 2,
+		"agility": 2,
+		"insight": 2,
+		"grit": 2,
 		"ai_style": "fixed",
 		"relics": [],
 		"visual": {
@@ -26,8 +29,11 @@ const PROFILES := [
 	},
 	{
 		"name": "IRON GUARD",
-		"force": 5,
-		"agility": 4,
+		"max_hp": 4,
+		"force": 3,
+		"agility": 3,
+		"insight": 3,
+		"grit": 3,
 		"ai_style": "fixed",
 		"relics": [],
 		"visual": {
@@ -44,8 +50,11 @@ const PROFILES := [
 	},
 	{
 		"name": "IRON MASTER",
-		"force": 6,
-		"agility": 5,
+		"max_hp": 5,
+		"force": 5,
+		"agility": 3,
+		"insight": 4,
+		"grit": 4,
 		"ai_style": "pressure",
 		"relics": ["corner_crusher"],
 		"visual": {
@@ -62,8 +71,11 @@ const PROFILES := [
 	},
 	{
 		"name": "SHADOW DANCER",
-		"force": 6,
-		"agility": 6,
+		"max_hp": 5,
+		"force": 4,
+		"agility": 5,
+		"insight": 5,
+		"grit": 3,
 		"ai_style": "evasive",
 		"relics": ["flow_state"],
 		"visual": {
@@ -80,8 +92,11 @@ const PROFILES := [
 	},
 	{
 		"name": "GRAND CHAMPION",
-		"force": 7,
-		"agility": 6,
+		"max_hp": 8,
+		"force": 6,
+		"agility": 5,
+		"insight": 5,
+		"grit": 5,
 		"ai_style": "adaptive",
 		"relics": ["loaded_bones", "drunken_stance"],
 		"visual": {
@@ -119,6 +134,9 @@ var deck_mode := false
 var gauntlet := false
 var player_force := 3
 var player_agility := 3
+var player_insight := 2
+var player_grit := 2
+var player_max_hp := 6
 var player_bonus := 0
 var player_move_bonuses := {}
 var player_relics: Array[String] = []
@@ -145,6 +163,9 @@ func _init(seed_value: int, use_deck_mode: bool = false) -> void:
 func reset_loadout() -> void:
 	player_force = 3
 	player_agility = 3
+	player_insight = 2
+	player_grit = 2
+	player_max_hp = 6
 	player_bonus = 0
 	player_move_bonuses = {}
 	player_relics.clear()
@@ -198,16 +219,28 @@ func deal_hand() -> void:
 func start_fight() -> void:
 	beat = Beat.new(initial_seed + fight - 1)
 	var player: Dictionary = beat.units[0]
+	var max_pips: int = player_max_hp + (1 if player_grit >= 4 else 0)
+	player.max_hp = max_pips
+	player.hp = max_pips
 	player.force = player_force
 	player.agility = player_agility
+	player.insight = player_insight
+	player.grit = player_grit
+	player.poise_used = false
 	player.bonus = player_bonus
 	player.move_bonuses = player_move_bonuses.duplicate()
 	player.relics = player_relics.duplicate()
 
 	var profile := current_profile()
 	var enemy: Dictionary = beat.units[1]
+	var e_pips: int = int(profile.get("max_hp", 4))
+	enemy.max_hp = e_pips
+	enemy.hp = e_pips
 	enemy.force = profile.force
 	enemy.agility = profile.agility
+	enemy.insight = int(profile.get("insight", 2))
+	enemy.grit = int(profile.get("grit", 2))
+	enemy.poise_used = false
 	enemy.relics = profile.get("relics", []).duplicate()
 	result = ""
 	_refresh_draft_offers()
@@ -307,11 +340,14 @@ func pick(index: int) -> bool:
 		upgrade = UPGRADES[index]
 		match index:
 			0:
-				player_force += 2
+				player_force += 1
+				player_grit += 1
 			1:
-				player_agility += 2
+				player_agility += 1
+				player_insight += 1
 			2:
-				player_bonus += 4
+				player_bonus += 3
+				player_insight += 1
 	elif index < 6:
 		var offer: Dictionary = draft_offers[index - 3]
 		var move_name: String = offer.move
@@ -342,7 +378,9 @@ func pick(index: int) -> bool:
 		else:
 			player_force += 1
 			player_agility += 1
-			upgrade = "Meditate (+1F/+1A)"
+			player_insight += 1
+			player_grit += 1
+			upgrade = "Meditate (+1 All)"
 	fight += 1
 	start_fight()
 	return true

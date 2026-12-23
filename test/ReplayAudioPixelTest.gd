@@ -37,7 +37,6 @@ func test_sfx_bank_and_pixel_stage_work_in_live_scene_with_zero_orphans() -> voi
 	assert_object(game.sfx).is_not_null()
 	assert_object(game.pixel_stage).is_not_null()
 
-	# Toggle pixel pass [P] and mute [M]
 	var before_pixel: bool = game.pixel_stage.enabled
 	await runner.simulate_key_pressed(KEY_P)
 	assert_bool(game.pixel_stage.enabled).is_equal(not before_pixel)
@@ -48,12 +47,13 @@ func test_sfx_bank_and_pixel_stage_work_in_live_scene_with_zero_orphans() -> voi
 	await runner.simulate_key_pressed(KEY_M)
 	assert_bool(game.sfx.muted).is_equal(not before_mute)
 
-	# Start Fight 1 from Title screen, run 1 Beat to KO -> enter Replay via SPACE -> exit Replay via SPACE
 	await runner.simulate_key_pressed(KEY_R)
 	game.beat.units[1].hp = 1
-	game.beat.units[0].force = 20
+	game.beat.units[0].force = 15
 	await runner.simulate_key_pressed(KEY_1)
-	for tick in 56:
+	game.hud.hide_dice_roll()
+	game._begin_choreography()
+	for _tick in 65:
 		if game.phase == "Upgrade":
 			break
 		await get_tree().physics_frame
@@ -66,7 +66,6 @@ func test_sfx_bank_and_pixel_stage_work_in_live_scene_with_zero_orphans() -> voi
 	await runner.simulate_key_pressed(KEY_SPACE)
 	assert_str(game.phase).is_equal("Upgrade")
 
-	# Pick Relic (7) -> advances to Fight 2
 	await runner.simulate_key_pressed(KEY_7)
 	assert_int(game.run.fight).is_equal(2)
 	assert_int(game.run.player_relics.size()).is_equal(1)

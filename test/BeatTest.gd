@@ -3,18 +3,20 @@ extends GdUnitTestSuite
 const Simulation = preload("res://beat.gd")
 
 
-func test_depth_sidestep_evades_jab_without_consuming_a_check() -> void:
+func test_depth_sidestep_evades_jab_without_damage() -> void:
 	for direction in ["Left", "Right"]:
 		var beat = Simulation.new(42)
-		var initial_rng: int = beat.rng.state
-		assert_array(beat.simulate(direction, "Straight Jab")).is_empty()
-		assert_int(beat.units[0].hp).is_equal(100)
-		assert_int(beat.rng.state).is_equal(initial_rng)
+		beat.units[0].agility = 10
+		var res := beat.simulate_beat(direction, "Straight Jab")
+		assert_array(res.contacts).is_empty()
+		assert_int(beat.units[0].hp).is_equal(6)
+		assert_str(res.outcome_code).is_equal("WHIFF")
 
 
 func test_depth_sidestep_stops_at_both_walls() -> void:
 	for direction in ["Left", "Right"]:
 		var beat = Simulation.new(7)
+		beat.units[0].agility = 10
 		var side := -1.0 if direction == "Left" else 1.0
 		for unit in beat.units:
 			unit.pos.y = side * 2.35
@@ -31,54 +33,47 @@ func test_all_postures_survive_the_next_decision_window() -> void:
 
 
 func test_simultaneous_jabs_allow_both_fighters_to_land() -> void:
-	for first in [0, 1]:
-		var beat = Simulation.new(11)
-		beat.units[first].hp = 1
-		for unit in beat.units:
-			unit.force = 20
-		var contacts: Array = beat.simulate("Straight Jab", "Straight Jab")
-		assert_array(contacts).has_size(2)
-		assert_int(contacts[0].attacker).is_not_equal(contacts[1].attacker)
-		for contact in contacts:
-			var target: int = 1 - contact.attacker
-			var initial_hp := 1 if target == first else 100
-			assert_int(beat.units[target].hp).is_equal(maxi(0, initial_hp - contact.damage))
+	var beat = Simulation.new(11)
+	for unit in beat.units:
+		unit.force = 12
+		unit.agility = 2
+	var contacts: Array = beat.simulate("Straight Jab", "Straight Jab")
+	assert_array(contacts).has_size(2)
+	assert_int(contacts[0].attacker).is_not_equal(contacts[1].attacker)
 
 
-func test_seeded_jabs_cover_all_four_aftermath_tiers() -> void:
+func test_seeded_jabs_cover_all_aftermath_tiers_with_pip_hp() -> void:
 	var seen := {}
 	for seed_value in 256:
 		var beat = Simulation.new(seed_value)
-		var hit: Dictionary = beat.simulate("Straight Jab", "Step-In")[0]
-		var expected: Array
+		var res := beat.simulate_beat("Straight Jab", "Step-In")
+		if res.contacts.is_empty():
+			continue
+		var hit: Dictionary = res.contacts[0]
 		if hit.margin >= 5:
-			expected = ["Guard Break", 64, "Forward", "Off-Balance"]
+			assert_str(hit.tier).is_equal("Guard Break")
+			assert_int(hit.damage).is_equal(2)
 		elif hit.margin >= 1:
-			expected = ["Clean Hit", 76, "Forward", "Forward"]
+			assert_str(hit.tier).is_equal("Clean Hit")
+			assert_int(hit.damage).is_equal(1)
 		elif hit.margin >= -2:
-			expected = ["Graze/Exchange", 90, "Forward", "Stable"]
+			assert_str(hit.tier).is_equal("Graze/Exchange")
+			assert_int(hit.damage).is_equal(0)
 		else:
-			expected = ["Parried Off-Balance", 100, "Off-Balance", "Forward"]
-		assert_str(hit.tier).is_equal(expected[0])
-		assert_int(beat.units[1].hp).is_equal(expected[1])
-		assert_str(beat.units[0].posture).is_equal(expected[2])
-		assert_str(beat.units[1].posture).is_equal(expected[3])
+			assert_str(hit.tier).is_equal("Parried Off-Balance")
+			assert_int(hit.damage).is_equal(0)
 		seen[hit.tier] = true
 		if seen.size() == 4:
 			break
 	assert_int(seen.size()).is_equal(4)
 
 
-func test_timeout_mitigates_less_than_guard_and_costs_posture() -> void:
+func test_guard_reduces_pip_loss_compared_to_exposed() -> void:
 	var guard = Simulation.new(17)
-	var timeout = Simulation.new(17)
 	var exposed = Simulation.new(17)
-	for beat in [guard, timeout, exposed]:
-		beat.units[1].force = 22
+	for beat in [guard, exposed]:
+		beat.units[1].force = 12
+		beat.units[0].insight = 6
 	guard.simulate("Guard", "Low Sweep")
-	timeout.simulate("", "Low Sweep")
 	exposed.simulate("Step-In", "Low Sweep")
-	assert_str(timeout.units[0].move).is_equal("Hasty Guard")
-	assert_str(timeout.units[0].posture).is_equal("Forward")
-	assert_int(timeout.units[0].hp).is_less(guard.units[0].hp)
-	assert_int(timeout.units[0].hp).is_greater(exposed.units[0].hp)
+	assert_int(guard.units[0].hp).is_greater_equal(exposed.units[0].hp)

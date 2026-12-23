@@ -4,8 +4,8 @@ const CATALOG: Dictionary = {
 	"drunken_stance": {
 		"id": "drunken_stance",
 		"name": "Drunken Stance",
-		"tag": "OFF-BALANCE = +3F",
-		"desc": "Off-Balance grants +3 Force on attack Checks instead of -3 (defense stays -3).",
+		"tag": "FUMBLE = +2 CRIT",
+		"desc": "Off-Balance grants +3 Force on attacks; Fumbles flip into a drunken +2 surge.",
 	},
 	"loaded_bones": {
 		"id": "loaded_bones",
@@ -16,14 +16,14 @@ const CATALOG: Dictionary = {
 	"corner_crusher": {
 		"id": "corner_crusher",
 		"name": "Corner Crusher",
-		"tag": "WALL +2F/+10D",
-		"desc": "Near Arena walls: +2 Force, +10 DMG, and Clean Hit leaves foe Off-Balance.",
+		"tag": "WALL +2F / BREAK",
+		"desc": "Near Arena walls: +2 Force and Clean Hits leave the foe Off-Balance.",
 	},
 	"flow_state": {
 		"id": "flow_state",
 		"name": "Flow State",
-		"tag": "EVADE -> +3F/+8D",
-		"desc": "Evading an enemy strike empowers your next Beat strike with +3 Force and +8 DMG.",
+		"tag": "EVADE -> +3F/+1P",
+		"desc": "Evading a strike empowers your next Beat strike with +3 Force and +1 Pip on hit.",
 	},
 	"shadow_duck": {
 		"id": "shadow_duck",
@@ -34,14 +34,14 @@ const CATALOG: Dictionary = {
 	"iron_root": {
 		"id": "iron_root",
 		"name": "Iron Root",
-		"tag": "PARRY 12 DMG",
-		"desc": "Guard never loses Posture; Parried Off-Balance deals 12 counter DMG.",
+		"tag": "PARRY 1 PIP",
+		"desc": "Guard never loses Posture; Parried Off-Balance deals 1 counter Pip.",
 	},
 	"glass_fang": {
 		"id": "glass_fang",
 		"name": "Glass Fang",
-		"tag": "BREAK +14D/+8HP",
-		"desc": "Guard Break deals +14 DMG and heals +8 HP, but Guard takes 55% DMG.",
+		"tag": "BREAK +1P/+1HP",
+		"desc": "Guard Break deals +1 Pip and restores 1 Pip, but Guard leaks Clean Hits.",
 	},
 }
 
@@ -88,17 +88,8 @@ static func attack_mod(attacker: Dictionary, defender: Dictionary, defense_table
 
 static func defense_mod(defender: Dictionary, is_guard: bool, defense_table: Dictionary) -> int:
 	var before: String = str(defender.get("before", "Stable"))
-	return int(defense_table.get(before, 0)) + (3 if is_guard else 0)
-
-
-static func guard_multiplier(defender: Dictionary, is_guard: bool, is_hasty: bool) -> float:
-	if is_guard:
-		if "glass_fang" in defender.get("relics", []):
-			return 0.55
-		return 0.3
-	if is_hasty:
-		return 0.65
-	return 1.0
+	var insight_bonus: int = maxi(0, int(defender.get("insight", 2)) - 2) if is_guard else 0
+	return int(defense_table.get(before, 0)) + (3 + insight_bonus if is_guard else 0)
 
 
 static func apply_aftermath(hit: Dictionary, attacker: Dictionary, defender: Dictionary) -> void:
@@ -106,20 +97,21 @@ static func apply_aftermath(hit: Dictionary, attacker: Dictionary, defender: Dic
 	hit["heal"] = 0
 	var attacker_relics: Array = attacker.get("relics", [])
 	var defender_relics: Array = defender.get("relics", [])
-	if int(hit.get("damage", 0)) > 0:
+	var dmg: int = int(hit.get("damage", 0))
+	var tier: String = str(hit.get("tier", ""))
+	if dmg > 0:
 		if "corner_crusher" in attacker_relics and is_near_wall(defender.get("pos", Vector2.ZERO)):
-			hit["damage"] = int(hit["damage"]) + 10
-			if str(hit.get("tier", "")) == "Clean Hit":
+			if tier == "Clean Hit":
 				hit["posture"] = "Off-Balance"
 		if "flow_state" in attacker_relics and bool(attacker.get("evaded_last", false)):
-			hit["damage"] = int(hit["damage"]) + 8
+			hit["damage"] = dmg + 1
 		if "shadow_duck" in attacker_relics and bool(attacker.get("ducked_high", false)):
 			hit["posture"] = "Off-Balance"
-	if str(hit.get("tier", "")) == "Guard Break" and "glass_fang" in attacker_relics:
-		hit["damage"] = int(hit.get("damage", 0)) + 14
-		hit["heal"] = 8
-	if str(hit.get("tier", "")) == "Parried Off-Balance" and str(defender.get("move", "")) == "Guard" and "iron_root" in defender_relics:
-		hit["counter_damage"] = 12
+	if tier == "Guard Break" and "glass_fang" in attacker_relics:
+		hit["damage"] = int(hit.get("damage", 0)) + 1
+		hit["heal"] = 1
+	if tier == "Parried Off-Balance" and str(defender.get("move", "")) == "Guard" and "iron_root" in defender_relics:
+		hit["counter_damage"] = 1
 
 
 static func is_empowered(unit: Dictionary, defender: Dictionary, move: String, strikes: Dictionary) -> bool:

@@ -1,20 +1,19 @@
 extends CanvasLayer
-## Minimal stylized keyboard-only HUD, Title Screen, Pause Menu, and Post-Fight Overlays.
+## Minimal stylized keyboard-only HUD with Pip HP, 4 attributes, Freeze-Frame Move Selector,
+## and an explicit Disco-Elysium-style animated 2d6 Dice Roll widget.
 
 const Beat = preload("res://beat.gd")
 const Relics = preload("res://relics.gd")
 
 const INK := Color("#0d121d")
-const PANEL_BG := Color("#0d121dd8")
-const SCRIM := Color("#0b0f18b8")
-const TRACK := Color("#232e42")
+const TRACK := Color("#1c2434")
 const TEXT := Color("#f2f4fa")
 const MUTED := Color("#9fb0c8")
 const CYAN := Color("#53e2dc")
 const CORAL := Color("#f27266")
 const GOLD := Color("#f5c66c")
 const AMBER := Color("#f5a653")
-const BAR_WIDTH := 420
+const MAX_PIP_SLOTS := 9
 
 const SHORT_MOVE_NAMES := {
 	Beat.JAB: "JAB",
@@ -44,28 +43,48 @@ const TELEGRAPH_LABELS := {
 	Beat.ROLL: "ROLL",
 }
 
+const STAT_SHORT := {
+	"force": "FORCE",
+	"agility": "AGILITY",
+	"insight": "INSIGHT",
+	"grit": "GRIT",
+}
+
+# Standard 3x3 grid pip positions for die faces 1..6 (0..2 normalized)
+const DIE_PIPS := {
+	1: [Vector2(1, 1)],
+	2: [Vector2(0, 0), Vector2(2, 2)],
+	3: [Vector2(0, 0), Vector2(1, 1), Vector2(2, 2)],
+	4: [Vector2(0, 0), Vector2(2, 0), Vector2(0, 2), Vector2(2, 2)],
+	5: [Vector2(0, 0), Vector2(2, 0), Vector2(1, 1), Vector2(0, 2), Vector2(2, 2)],
+	6: [Vector2(0, 0), Vector2(2, 0), Vector2(0, 1), Vector2(2, 1), Vector2(0, 2), Vector2(2, 2)],
+}
+
 var log_label: Label
 var _combat_root: Control
 var _health: Array[Label] = []
-var _chips: Array[ColorRect] = []
-var _chip_targets: Array[float] = [float(BAR_WIDTH), float(BAR_WIDTH)]
-var _bars: Array[ColorRect] = []
+var _pip_rects: Array = [[], []]
+var _pip_prev_hp: Array[int] = [6, 3]
+var _pip_flash_t: Array[float] = [0.0, 0.0]
 var _postures: Array[Label] = []
+var _stat_labels: Array[Label] = []
 var _relic_labels: Array[Label] = []
 var _enemy_title: Label
 var _fight: Label
 var _beat: Label
 var _stage_name := ""
-var _timer_track: ColorRect
-var _timer: ColorRect
 var _phase_dot: ColorRect
 
 var _move_bgs: Array[Panel] = []
 var _move_nums: Array[Label] = []
 var _move_names: Array[Label] = []
 var _move_style_normal: StyleBoxFlat
+var _move_style_selected: StyleBoxFlat
 var _move_style_empowered: StyleBoxFlat
-var _move_style_dim: StyleBoxFlat
+var _selected_move_idx := 0
+
+var _odds_panel: Panel
+var _odds_label: Label
 
 var _telegraph_box: Panel
 var _telegraph_label: Label
@@ -73,10 +92,22 @@ var _callout_box: Panel
 var _callout_title: Label
 var _callout_detail: Label
 
-var _dice_box: ColorRect
-var _dice_label: Label
-var _dice_timer := 0.0
-var _dice_base_pos := Vector2.ZERO
+# Animated Disco-Elysium 2d6 Dice Roller
+var _dice_root: Control
+var _dice_box: Panel
+var _die_panels: Array[Panel] = []
+var _die_dots: Array = [[], []]
+var _dice_header: Label
+var _dice_math: Label
+var _dice_verdict: Label
+var _dice_active := false
+var _dice_elapsed := 0.0
+var _dice_roll_dur := 0.50
+var _dice_hold_dur := 0.48
+var _dice_final := [4, 3]
+var _dice_tier := "PASS"
+var _dice_shuffle_rng := RandomNumberGenerator.new()
+var _dice_shuffle_acc := 0.0
 
 var _stage_card_box: ColorRect
 var _stage_card_label: Label
@@ -95,11 +126,13 @@ var upgrade_label: Label
 
 
 func _ready() -> void:
+	_dice_shuffle_rng.seed = 4242
 	_move_style_normal = _panel_style(Color("#121a28c8"), Color("#2c3c56a8"), 1, 2)
-	_move_style_empowered = _panel_style(Color("#2a2415d8"), GOLD, 1, 3)
-	_move_style_dim = _panel_style(Color("#10162288"), Color("#1e293b88"), 1, 1)
+	_move_style_selected = _panel_style(Color("#1b2e42e8"), CYAN, 2, 3)
+	_move_style_empowered = _panel_style(Color("#2a2415d8"), GOLD, 2, 3)
 
 	_build_combat_hud()
+	_build_dice_widget()
 	_build_title_screen()
 	_build_pause_screen()
 	_combat_root.visible = false
@@ -113,33 +146,24 @@ func _build_combat_hud() -> void:
 	_combat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_combat_root)
 
-	# Subtle top floating bar (no opaque black wall blocking dojo)
 	_fighter_panel(36, "PLAYER", CYAN, false)
 	_enemy_title = _fighter_panel(824, "OPPONENT", CORAL, true)
 
 	_fight = _label_in(_combat_root, Rect2(476, 14, 328, 18), "", 11, MUTED)
 	_beat = _label_in(_combat_root, Rect2(540, 28, 200, 34), "", 26, TEXT)
-	_timer_track = _box_in(_combat_root, Rect2(500, 66, 280, 4), Color("#101624c8"))
-	_timer = _box_in(_combat_root, Rect2(500, 66, 280, 4), GOLD)
-	_phase_dot = _box_in(_combat_root, Rect2(636, 74, 8, 2), GOLD)
+	_phase_dot = _box_in(_combat_root, Rect2(624, 66, 32, 3), CYAN)
 
-	# Compact enemy wind-up pill under center timer
-	_telegraph_box = _styled_panel(_combat_root, Rect2(500, 82, 280, 28), _panel_style(Color("#241219d8"), CORAL, 1, 2))
-	_telegraph_label = _label_in(_combat_root, Rect2(506, 82, 268, 28), "", 13, CORAL)
+	# Compact enemy wind-up pill under center beat
+	_telegraph_box = _styled_panel(_combat_root, Rect2(500, 76, 280, 28), _panel_style(Color("#241219d8"), CORAL, 1, 2))
+	_telegraph_label = _label_in(_combat_root, Rect2(506, 76, 268, 28), "", 13, CORAL)
 	_telegraph_box.visible = false
 	_telegraph_label.visible = false
 
 	# Compact clash callout banner
-	_callout_box = _styled_panel(_combat_root, Rect2(270, 86, 740, 56), _panel_style(Color("#0d121de0"), GOLD, 1, 2))
-	_callout_title = _label_in(_combat_root, Rect2(284, 90, 712, 28), "", 22, GOLD)
-	_callout_detail = _label_in(_combat_root, Rect2(284, 118, 712, 20), "", 12, MUTED)
+	_callout_box = _styled_panel(_combat_root, Rect2(260, 78, 760, 56), _panel_style(Color("#0d121de0"), GOLD, 1, 2))
+	_callout_title = _label_in(_combat_root, Rect2(274, 82, 732, 28), "", 22, GOLD)
+	_callout_detail = _label_in(_combat_root, Rect2(274, 110, 732, 20), "", 12, MUTED)
 	clear_callout()
-
-	# Floating world-projected dice check burst
-	_dice_box = _box_in(_combat_root, Rect2(480, 240, 300, 34), Color("#0d121de8"))
-	_dice_label = _label_in(_combat_root, Rect2(486, 242, 288, 30), "", 14, GOLD)
-	_dice_box.visible = false
-	_dice_label.visible = false
 
 	# Brief stage entry banner
 	_stage_card_box = _box_in(_combat_root, Rect2(0, 296, 1280, 56), Color("#0b0f18c8"))
@@ -147,7 +171,13 @@ func _build_combat_hud() -> void:
 	_stage_card_box.visible = false
 	_stage_card_label.visible = false
 
-	# Minimal bottom floating move strip (display only — keyboard controlled)
+	# Compact Disco-Elysium check odds badge above the move strip
+	_odds_panel = _styled_panel(_combat_root, Rect2(430, 614, 420, 28), _panel_style(Color("#0d121de0"), GOLD, 1, 2))
+	_odds_label = _label_in(_combat_root, Rect2(440, 614, 400, 28), "", 13, GOLD)
+	_odds_panel.visible = false
+	_odds_label.visible = false
+
+	# Minimal bottom floating move strip (freeze-frame selector)
 	var strip_w := 134.0
 	var gap := 10.0
 	var total_w := strip_w * 6.0 + gap * 5.0
@@ -165,13 +195,88 @@ func _build_combat_hud() -> void:
 	log_label = _label_in(_combat_root, Rect2(40, 692, 1200, 20), "", 12, Color("#abbad2c8"))
 
 
+func _build_dice_widget() -> void:
+	_dice_root = Control.new()
+	_dice_root.size = Vector2(1280, 720)
+	_dice_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dice_root.visible = false
+	add_child(_dice_root)
+
+	_dice_box = _styled_panel(_dice_root, Rect2(430, 152, 420, 196), _panel_style(Color("#0c111cf2"), GOLD, 2, 4))
+	_dice_header = _label_in(_dice_root, Rect2(442, 162, 396, 22), "CHECK", 12, MUTED)
+
+	# Two actual 3D-feel ivory/ink dice cards with 3x3 pip dots
+	_die_panels.clear()
+	_die_dots = [[], []]
+	for d in 2:
+		var dx := 550.0 + d * 108.0
+		var dp := _styled_panel(_dice_root, Rect2(dx, 192, 72, 72), _panel_style(Color("#f4efe2"), Color("#1a202c"), 2, 4))
+		dp.pivot_offset = Vector2(36, 36)
+		_die_panels.append(dp)
+		for row in 3:
+			for col in 3:
+				var dot := _box_in(dp, Rect2(14 + col * 18, 14 + row * 18, 10, 10), Color("#151a24"))
+				dot.visible = false
+				_die_dots[d].append(dot)
+
+	_dice_math = _label_in(_dice_root, Rect2(442, 276, 396, 24), "", 15, TEXT)
+	_dice_verdict = _label_in(_dice_root, Rect2(442, 304, 396, 34), "", 24, GOLD)
+
+
+func _set_die_face(die_idx: int, value: int) -> void:
+	var v := clampi(value, 1, 6)
+	var active: Array = DIE_PIPS[v]
+	var dots: Array = _die_dots[die_idx]
+	for idx in dots.size():
+		var col := idx % 3
+		var row := idx / 3
+		var show := false
+		for p in active:
+			if int(p.x) == col and int(p.y) == row:
+				show = true
+				break
+		(dots[idx] as ColorRect).visible = show
+
+
+func start_dice_roll(exec: Dictionary) -> void:
+	_hide_stage_card()
+	clear_callout()
+	_dice_active = true
+	_dice_elapsed = 0.0
+	_dice_shuffle_acc = 0.0
+	_dice_final = exec.get("dice", [4, 3])
+	_dice_tier = str(exec.get("tier", "PASS"))
+	var stat_name := str(STAT_SHORT.get(str(exec.get("stat", "force")), "FORCE"))
+	var mv := str(SHORT_MOVE_NAMES.get(str(exec.get("move", "")), str(exec.get("move", ""))))
+	_dice_header.text = "%s  ·  %s  (DC %d)" % [mv, stat_name, int(exec.get("dc", 6))]
+	_dice_math.text = "ROLLING..."
+	_dice_verdict.text = ""
+	_dice_root.visible = true
+	_set_die_face(0, _dice_shuffle_rng.randi_range(1, 6))
+	_set_die_face(1, _dice_shuffle_rng.randi_range(1, 6))
+	_dice_math.text = "2d6 + %d  vs  DC %d" % [int(exec.get("mod", 0)), int(exec.get("dc", 6))]
+	_dice_root.set_meta("exec", exec)
+
+
+func hide_dice_roll() -> void:
+	_dice_active = false
+	if _dice_root:
+		_dice_root.visible = false
+	for dp in _die_panels:
+		dp.rotation_degrees = 0.0
+		dp.scale = Vector2.ONE
+
+
+func is_dice_rolling() -> bool:
+	return _dice_active
+
+
 func _build_title_screen() -> void:
 	_title_root = Control.new()
 	_title_root.size = Vector2(1280, 720)
 	_title_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_title_root)
 
-	# Atmospheric left-side dark ink backdrop so the live 3D dojo shines on the right
 	_box_in(_title_root, Rect2(0, 0, 440, 720), Color("#0b0f18b8"))
 	_box_in(_title_root, Rect2(440, 0, 2, 720), Color("#f5c66c44"))
 	_box_in(_title_root, Rect2(64, 156, 320, 3), GOLD)
@@ -211,22 +316,25 @@ func _build_pause_screen() -> void:
 
 
 func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> Label:
+	var idx := 1 if mirrored else 0
 	var outer := HORIZONTAL_ALIGNMENT_RIGHT if mirrored else HORIZONTAL_ALIGNMENT_LEFT
 	var inner := HORIZONTAL_ALIGNMENT_LEFT if mirrored else HORIZONTAL_ALIGNMENT_RIGHT
-	var title_lbl := _label_in(_combat_root, Rect2(x, 12, BAR_WIDTH, 26), title, 18, tint, outer)
-	_health.append(_label_in(_combat_root, Rect2(x, 12, BAR_WIDTH, 26), "", 18, TEXT, inner))
+	var title_lbl := _label_in(_combat_root, Rect2(x, 12, 420, 26), title, 18, tint, outer)
+	_health.append(_label_in(_combat_root, Rect2(x, 12, 420, 26), "", 16, TEXT, inner))
 
-	# Bar track with dark frame
-	_box_in(_combat_root, Rect2(x - 2, 40, BAR_WIDTH + 4, 18), Color("#0a0e16d8"))
-	var track := Rect2(x, 42, BAR_WIDTH, 14)
-	_box_in(_combat_root, track, TRACK)
-	_chips.append(_box_in(_combat_root, track, Color("#ffffffb8")))
-	_bars.append(_box_in(_combat_root, track, tint))
-	for mark in range(1, 5):
-		_box_in(_combat_root, Rect2(x + mark * (BAR_WIDTH / 5) - 1, 42, 2, 14), INK)
+	# Discrete Pip HP slots (up to MAX_PIP_SLOTS)
+	_pip_rects[idx] = []
+	var pip_w := 38.0
+	var pip_gap := 6.0
+	for p in MAX_PIP_SLOTS:
+		var px := (x + 420.0 - pip_w - p * (pip_w + pip_gap)) if mirrored else (x + p * (pip_w + pip_gap))
+		var frame := _box_in(_combat_root, Rect2(px - 2, 40, pip_w + 4, 18), Color("#0a0e16e0"))
+		var pip := _box_in(_combat_root, Rect2(px, 42, pip_w, 14), tint)
+		_pip_rects[idx].append({"frame": frame, "fill": pip, "tint": tint})
 
-	_postures.append(_label_in(_combat_root, Rect2(x, 62, BAR_WIDTH, 20), "", 12, MUTED, outer))
-	_relic_labels.append(_label_in(_combat_root, Rect2(x, 82, BAR_WIDTH, 18), "", 11, GOLD, outer))
+	_postures.append(_label_in(_combat_root, Rect2(x, 62, 180, 18), "", 12, MUTED, outer))
+	_stat_labels.append(_label_in(_combat_root, Rect2(x + (0 if mirrored else 190), 62, 230, 18), "", 11, MUTED, inner))
+	_relic_labels.append(_label_in(_combat_root, Rect2(x, 82, 420, 18), "", 11, GOLD, outer))
 	return title_lbl
 
 
@@ -286,6 +394,7 @@ func _label_in(parent: Node, rect: Rect2, value: String, pixels: int, tint: Colo
 func show_title(items: Array[String], selected: int) -> void:
 	_combat_root.visible = false
 	_pause_root.visible = false
+	hide_dice_roll()
 	clear_result()
 	_title_root.visible = true
 	update_title_menu(items, selected)
@@ -327,6 +436,30 @@ func set_stage_name(stage_name: String) -> void:
 	_stage_name = stage_name
 
 
+func set_selected_move(index: int, move_name: String, check_info: Dictionary, deciding: bool) -> void:
+	_selected_move_idx = index
+	for i in _move_bgs.size():
+		if deciding and i == _selected_move_idx:
+			_move_bgs[i].add_theme_stylebox_override("panel", _move_style_selected)
+	if deciding and not check_info.is_empty():
+		var stat_name := str(STAT_SHORT.get(str(check_info.stat), "FORCE"))
+		var pct := int(check_info.pct)
+		var accent := CYAN if pct >= 70 else (GOLD if pct >= 45 else CORAL)
+		_odds_label.text = "%s  ·  %s %+d  ·  DC %d  ·  %d%%" % [
+			SHORT_MOVE_NAMES.get(move_name, move_name.to_upper()),
+			stat_name,
+			int(check_info.mod),
+			int(check_info.dc),
+			pct,
+		]
+		_odds_label.add_theme_color_override("font_color", accent)
+		_odds_panel.visible = true
+		_odds_label.visible = true
+	else:
+		_odds_panel.visible = false
+		_odds_label.visible = false
+
+
 func set_moves(hand: Array, _deck_mode: bool, _draw_count: int, _discard_count: int,
 		enemy_title: String, units: Array = []) -> void:
 	for i in mini(_move_names.size(), hand.size()):
@@ -337,12 +470,14 @@ func set_moves(hand: Array, _deck_mode: bool, _draw_count: int, _discard_count: 
 			empowered = Relics.is_empowered(units[0], units[1], m, Beat.STRIKES)
 		_move_names[i].add_theme_color_override("font_color", GOLD if empowered else TEXT)
 		_move_nums[i].add_theme_color_override("font_color", GOLD if empowered else CYAN)
-		_move_bgs[i].add_theme_stylebox_override("panel", _move_style_empowered if empowered else _move_style_normal)
+		if i == _selected_move_idx:
+			_move_bgs[i].add_theme_stylebox_override("panel", _move_style_selected)
+		else:
+			_move_bgs[i].add_theme_stylebox_override("panel", _move_style_empowered if empowered else _move_style_normal)
 	_enemy_title.text = enemy_title
 
 
 func set_stage_toggles(_pixel_on: bool, _muted: bool) -> void:
-	# Toggles now live cleanly in Title / Pause menus rather than cluttering the combat HUD.
 	pass
 
 
@@ -352,10 +487,6 @@ func set_telegraph(intent: String) -> void:
 	_telegraph_label.visible = show
 	if show:
 		_telegraph_label.text = TELEGRAPH_LABELS.get(intent, intent.to_upper())
-
-
-func clear_stage_card() -> void:
-	_hide_stage_card()
 
 
 func show_callout(headline: String, detail: String, accent: Color) -> void:
@@ -374,23 +505,12 @@ func clear_callout() -> void:
 	_callout_detail.visible = false
 
 
-func show_dice_burst(screen_pos: Vector2, text: String, accent: Color) -> void:
-	var x := clampf(screen_pos.x - 150.0, 40.0, 940.0)
-	var y := clampf(screen_pos.y - 68.0, 152.0, 560.0)
-	_dice_base_pos = Vector2(x, y)
-	_dice_box.position = _dice_base_pos
-	_dice_label.position = _dice_base_pos + Vector2(6.0, 2.0)
-	_dice_label.text = text
-	_dice_label.add_theme_color_override("font_color", accent)
-	_dice_box.visible = true
-	_dice_label.visible = true
-	_dice_timer = 0.85
+func show_dice_burst(_screen_pos: Vector2, _text: String, _accent: Color) -> void:
+	pass
 
 
 func clear_dice_burst() -> void:
-	_dice_timer = 0.0
-	_dice_box.visible = false
-	_dice_label.visible = false
+	pass
 
 
 func show_stage_card(fight_no: int, enemy: String, stage_name: String, accent: Color) -> void:
@@ -403,6 +523,10 @@ func show_stage_card(fight_no: int, enemy: String, stage_name: String, accent: C
 	_stage_card_timer = 1.15
 
 
+func clear_stage_card() -> void:
+	_hide_stage_card()
+
+
 func _hide_stage_card() -> void:
 	_stage_card_timer = 0.0
 	if _stage_card_box:
@@ -412,16 +536,9 @@ func _hide_stage_card() -> void:
 
 
 func step_fx(delta: float) -> void:
-	for i in mini(2, _chips.size()):
-		var target_w: float = _chip_targets[i]
-		if _chips[i].size.x > target_w:
-			_chips[i].size.x = lerpf(_chips[i].size.x, target_w, clampf(delta * 3.0, 0.0, 1.0))
-			if absf(_chips[i].size.x - target_w) < 0.5:
-				_chips[i].size.x = target_w
-		else:
-			_chips[i].size.x = target_w
-		if i == 1:
-			_chips[1].position.x = 1244.0 - _chips[1].size.x
+	for i in 2:
+		if _pip_flash_t[i] > 0.0:
+			_pip_flash_t[i] = maxf(0.0, _pip_flash_t[i] - delta)
 
 	if _stage_card_timer > 0.0:
 		_stage_card_timer = maxf(0.0, _stage_card_timer - delta)
@@ -431,16 +548,47 @@ func step_fx(delta: float) -> void:
 		if _stage_card_timer <= 0.0:
 			_hide_stage_card()
 
-	if _dice_timer <= 0.0:
-		return
-	_dice_timer = maxf(0.0, _dice_timer - delta)
-	var elapsed := 0.85 - _dice_timer
-	var lift := minf(elapsed * 26.0, 24.0)
-	var pos := _dice_base_pos - Vector2(0.0, lift)
-	_dice_box.position = pos
-	_dice_label.position = pos + Vector2(6.0, 2.0)
-	if _dice_timer <= 0.0:
-		clear_dice_burst()
+	if _dice_active:
+		_dice_elapsed += delta
+		if _dice_elapsed < _dice_roll_dur:
+			_dice_shuffle_acc += delta
+			if _dice_shuffle_acc >= 0.06:
+				_dice_shuffle_acc = 0.0
+				_set_die_face(0, _dice_shuffle_rng.randi_range(1, 6))
+				_set_die_face(1, _dice_shuffle_rng.randi_range(1, 6))
+			var wobble := sin(_dice_elapsed * 42.0) * 14.0
+			_die_panels[0].rotation_degrees = wobble
+			_die_panels[1].rotation_degrees = -wobble * 1.15
+			var s := 1.0 + sin(_dice_elapsed * 26.0) * 0.08
+			_die_panels[0].scale = Vector2.ONE * s
+			_die_panels[1].scale = Vector2.ONE * s
+		else:
+			_set_die_face(0, int(_dice_final[0]))
+			_set_die_face(1, int(_dice_final[1]))
+			_die_panels[0].rotation_degrees = 0.0
+			_die_panels[1].rotation_degrees = 0.0
+			_die_panels[0].scale = Vector2.ONE * 1.08
+			_die_panels[1].scale = Vector2.ONE * 1.08
+			var exec: Dictionary = _dice_root.get_meta("exec", {})
+			_dice_math.text = "%d + %d + %d = %d   vs   DC %d" % [
+				int(_dice_final[0]), int(_dice_final[1]),
+				int(exec.get("mod", 0)), int(exec.get("total", 0)), int(exec.get("dc", 6))
+			]
+			match _dice_tier:
+				"CRITICAL":
+					_dice_verdict.text = "CRITICAL!"
+					_dice_verdict.add_theme_color_override("font_color", GOLD)
+				"PASS":
+					_dice_verdict.text = "CHECK PASSED"
+					_dice_verdict.add_theme_color_override("font_color", CYAN)
+				"PARTIAL":
+					_dice_verdict.text = "PARTIAL"
+					_dice_verdict.add_theme_color_override("font_color", AMBER)
+				_:
+					_dice_verdict.text = "FUMBLE!"
+					_dice_verdict.add_theme_color_override("font_color", CORAL)
+			if _dice_elapsed >= _dice_roll_dur + _dice_hold_dur:
+				hide_dice_roll()
 
 
 func _format_relic_line(relic_ids: Array) -> String:
@@ -456,17 +604,23 @@ func _format_relic_line(relic_ids: Array) -> String:
 func refresh(units: Array, fight_number: int, beat_number: int, log_text: String,
 		deciding: bool, replay_mode: bool = false) -> void:
 	for i in 2:
-		var hp: int = units[i].hp
-		var p_name: String = units[i].posture
-		var bar_w: float = BAR_WIDTH * hp / 100.0
-		_health[i].text = "%d" % hp
-		_bars[i].size.x = bar_w
-		_chip_targets[i] = bar_w
-		if _chips[i].size.x < bar_w:
-			_chips[i].size.x = bar_w
-		if i == 1:
-			_bars[i].position.x = 1244.0 - _bars[i].size.x
-			_chips[1].position.x = 1244.0 - _chips[1].size.x
+		var hp: int = int(units[i].hp)
+		var max_hp: int = int(units[i].get("max_hp", 6))
+		if hp < _pip_prev_hp[i]:
+			_pip_flash_t[i] = 0.25
+		_pip_prev_hp[i] = hp
+		_health[i].text = "%d/%d" % [hp, max_hp]
+		var slots: Array = _pip_rects[i]
+		for p in MAX_PIP_SLOTS:
+			var entry: Dictionary = slots[p]
+			var show_slot := p < max_hp
+			(entry.frame as ColorRect).visible = show_slot
+			var fill: ColorRect = entry.fill
+			fill.visible = show_slot
+			if show_slot:
+				fill.color = (entry.tint as Color) if p < hp else (Color("#ffffffcc") if _pip_flash_t[i] > 0.0 and p == hp else TRACK)
+
+		var p_name: String = str(units[i].posture)
 		_postures[i].text = p_name.to_upper()
 		var p_color := MUTED
 		if p_name == "Off-Balance":
@@ -474,24 +628,29 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 		elif p_name == "Forward":
 			p_color = AMBER
 		_postures[i].add_theme_color_override("font_color", p_color)
+		_stat_labels[i].text = "F%d  A%d  I%d  G%d" % [
+			int(units[i].force), int(units[i].agility),
+			int(units[i].get("insight", 2)), int(units[i].get("grit", 2))
+		]
 		_relic_labels[i].text = _format_relic_line(units[i].get("relics", []))
 
 	var fight_txt := "REPLAY" if replay_mode else ("%02d · %s" % [fight_number, _stage_name] if not _stage_name.is_empty() else "%02d" % fight_number)
 	_fight.text = fight_txt
 	_beat.text = "%02d" % beat_number
 	log_label.text = log_text
-	_timer_track.visible = deciding
-	_timer.visible = deciding
-	_phase_dot.color = GOLD if deciding else (CYAN if replay_mode else CORAL)
+	_phase_dot.color = CYAN if deciding else (GOLD if replay_mode else CORAL)
 	for i in _move_bgs.size():
-		_move_bgs[i].modulate.a = 1.0 if deciding else 0.42
-		_move_nums[i].modulate.a = 1.0 if deciding else 0.45
-		_move_names[i].modulate.a = 1.0 if deciding else 0.45
+		_move_bgs[i].modulate.a = 1.0 if deciding else 0.35
+		_move_nums[i].modulate.a = 1.0 if deciding else 0.40
+		_move_names[i].modulate.a = 1.0 if deciding else 0.40
+	if not deciding:
+		_odds_panel.visible = false
+		_odds_label.visible = false
 
 
-func countdown(fraction: float) -> void:
-	_timer.size.x = roundf(280.0 * clampf(fraction, 0.0, 1.0))
-	_timer.color = CORAL if fraction < 0.25 else GOLD
+func countdown(_fraction: float) -> void:
+	# Freeze-frame turn-based mode has no countdown bar.
+	pass
 
 
 func set_upgrade(text: String) -> void:
@@ -502,6 +661,7 @@ func set_upgrade(text: String) -> void:
 
 func clear_result() -> void:
 	_hide_stage_card()
+	hide_dice_roll()
 	if overlay:
 		overlay.hide()
 		overlay.queue_free()
@@ -509,7 +669,7 @@ func clear_result() -> void:
 
 
 func show_result(result: String, offers: Array = [], fight_number: int = 1,
-		relic_offers: Array = [], special_label: String = "Meditate (+1F · +1A)",
+		relic_offers: Array = [], special_label: String = "Meditate (+1 All)",
 		can_replay: bool = false, can_gauntlet: bool = false) -> void:
 	clear_result()
 	clear_callout()

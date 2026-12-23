@@ -1,5 +1,5 @@
 extends SceneTree
-## Capture Title Screen, Pause Menu, 5 dojo stage themes, strike & crisp comparison PNGs.
+## Capture DumbMartial v3 screenshots: Freeze-Frame + Ghost/Odds, Animated 2d6 Dice Roll, and Clash Choreography.
 
 
 func _initialize() -> void:
@@ -11,50 +11,30 @@ func _run() -> void:
 	var game := packed.instantiate()
 	root.add_child(game)
 
+	for _i in 6:
+		await process_frame
+	game.run_seed = 42
+	game.restart()
 	for _i in 12:
 		await process_frame
-	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-title.png")
-	print("SAVED:/tmp/dumbmartial-title.png")
+	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-v3-freeze.png")
+	print("SAVED:/tmp/dumbmartial-v3-freeze.png")
 
-	# Enter gameplay and capture all 5 stages (with their unique stylized Bosses)
-	game.hud.hide_title()
-	game.restart()
-	for s in 5:
-		game.run.gauntlet = true
-		game.run.fight = s + 1
-		game.run.start_fight()
-		game.start_fight()
-		for _f in 20:
-			await process_frame
-		var out_path := "/tmp/dumbmartial-stage-%d.png" % s
-		root.get_viewport().get_texture().get_image().save_png(out_path)
-		print("SAVED:", out_path)
-
-	# Capture Pause menu over live Fight 5 Grand Champion
-	game.toggle_pause()
-	for _f in 4:
-		await process_frame
-	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-pause.png")
-	print("SAVED:/tmp/dumbmartial-pause.png")
-	game.toggle_pause()
-
-	# Capture mid-strike & crisp toggle on Fight 1
-	game.run.fight = 1
-	game.run.start_fight()
-	game.start_fight()
-	for _f in 6:
-		await process_frame
+	# Commit Straight Jab -> capture animated 2d6 Dice Roll mid-verdict
 	game.choose(0)
+	game.hud.step_fx(0.60)
+	for _i in 3:
+		await process_frame
+	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-v3-dice.png")
+	print("SAVED:/tmp/dumbmartial-v3-dice.png")
+
+	# Fast-forward dice -> capture result-bound Clash Choreography with camera cut & sparks
+	game.hud.hide_dice_roll()
+	game._begin_choreography()
 	for _p in 19:
 		await physics_frame
 	await process_frame
-	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-strike.png")
-	print("SAVED:/tmp/dumbmartial-strike.png")
-
-	game.toggle_pixel_mode()
-	for _f in 2:
-		await process_frame
-	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-crisp.png")
-	print("SAVED:/tmp/dumbmartial-crisp.png")
+	root.get_viewport().get_texture().get_image().save_png("/tmp/dumbmartial-v3-clash.png")
+	print("SAVED:/tmp/dumbmartial-v3-clash.png")
 
 	quit()

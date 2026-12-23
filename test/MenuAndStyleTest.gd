@@ -22,13 +22,10 @@ func test_title_screen_pause_menu_and_stylized_archetypes() -> void:
 	assert_bool(game.hud._title_root.visible).is_false()
 	assert_bool(game.hud._combat_root.visible).is_true()
 
-	# ESC pauses combat and freezes decision timer; ESC again resumes.
+	# ESC pauses combat cleanly; ESC again resumes.
 	await runner.simulate_key_pressed(KEY_ESCAPE)
 	assert_str(game.phase).is_equal("Paused")
 	assert_bool(game.hud._pause_root.visible).is_true()
-	var frozen_ms: int = game.paused_remaining_ms
-	await get_tree().process_frame
-	assert_int(game.paused_remaining_ms).is_equal(frozen_ms)
 	await runner.simulate_key_pressed(KEY_ESCAPE)
 	assert_str(game.phase).is_equal("DecisionWindow")
 	assert_bool(game.hud._pause_root.visible).is_false()
