@@ -6,8 +6,11 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform sampler2D norm_tex : hint_normal_roughness_texture, filter_nearest;
 uniform vec2 pixel_res = vec2(640.0, 360.0);
 uniform float slowmo_weight : hint_range(0.0, 1.0) = 0.0;
-
-const vec3 OUTLINE_COLOR = vec3(0.06, 0.08, 0.14);
+uniform vec3 outline_color : source_color = vec3(0.10, 0.06, 0.06);
+uniform vec3 grade_shadow : source_color = vec3(0.23, 0.25, 0.42);
+uniform vec3 grade_light : source_color = vec3(1.0, 0.90, 0.75);
+uniform float grade_strength : hint_range(0.0, 1.0) = 0.35;
+uniform float levels : hint_range(4.0, 64.0) = 20.0;
 
 float bayer4x4(ivec2 px) {
 	int x = px.x % 4;
@@ -56,10 +59,15 @@ void fragment() {
 
 	vec3 col = texture(screen_tex, puv).rgb;
 
-	// Subtle 4x4 Bayer ordered dither + 24-level color quantization.
+	// Stage palette color grading before ordered dither quantization.
+	float lum = dot(col, vec3(0.299, 0.587, 0.114));
+	vec3 graded = col * mix(grade_shadow, grade_light, clamp(lum * 1.4, 0.0, 1.0)) * 1.18;
+	col = mix(col, clamp(graded, 0.0, 1.0), grade_strength);
+
+	// Subtle 4x4 Bayer ordered dither + color quantization.
 	ivec2 px = max(ivec2(floor(SCREEN_UV * safe_res)), ivec2(0));
 	float dither = 0.5 + (bayer4x4(px) - 0.5) * 0.55;
-	col = clamp(floor(col * 24.0 + dither) / 24.0, 0.0, 1.0);
+	col = clamp(floor(col * levels + dither) / levels, 0.0, 1.0);
 
 	// 4-neighbor Sobel edge detection on depth_tex + norm_tex at 1/pixel_res offsets.
 	vec2 uv_l = clamp(puv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0));
@@ -99,7 +107,7 @@ void fragment() {
 	}
 
 	float outline = clamp(max(depth_edge, normal_edge), 0.0, 1.0);
-	col = mix(col, OUTLINE_COLOR, outline);
+	col = mix(col, outline_color, outline);
 
 	// Cool slow-mo vignette weighted by slowmo_weight, keeping center crystal clear.
 	if (slowmo_weight > 0.001) {

@@ -7,6 +7,7 @@ const Run = preload("res://run.gd")
 const WINDOW = 1.8
 
 var arena
+var vfx
 var sfx
 var pixel_stage
 var replay
@@ -37,6 +38,8 @@ var deck_mode := false
 func _ready() -> void:
 	arena = preload("res://arena.gd").new()
 	add_child(arena)
+	vfx = preload("res://vfx.gd").new()
+	add_child(vfx)
 	sfx = preload("res://sfx.gd").new()
 	add_child(sfx)
 	pixel_stage = preload("res://pixel_stage.gd").new()
@@ -157,10 +160,11 @@ func restart() -> void:
 	arena.impact_timer = 0.0
 	arena.impact_root.visible = false
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
+	vfx.reset()
 	for fighter in fighters:
 		fighter.visual_offset = Vector3.ZERO
 		fighter.set_flash(false)
-	fighters[0].apply_profile({"scale": 1.0, "body": Color("dce4ea"), "accent": Color("1dbdb0")})
+	fighters[0].apply_profile({"scale": 1.0, "body": Color("cfc7b8"), "accent": Color("1dbdb0"), "wrap": Color("22303a")})
 	hud.clear_callout()
 	hud.clear_dice_burst()
 	run = Run.new(run_seed if run_seed else randi(), deck_mode)
@@ -182,6 +186,11 @@ func start_fight() -> void:
 	beat = run.beat
 	var profile: Dictionary = run.current_profile()
 	fighters[1].apply_profile(profile.get("visual", {}))
+	var theme: Dictionary = arena.apply_stage(run.fight - 1)
+	pixel_stage.set_grade(theme)
+	vfx.set_dust_color(theme.dust)
+	hud.set_stage_name(theme.name)
+	hud.show_stage_card(run.fight, run.enemy_name(), theme.name, theme.banner)
 	number = 0
 	hitstop = 0.0
 	hitstop_max = 0.0
@@ -353,6 +362,7 @@ func _process(_delta: float) -> void:
 	last_msec = now
 	cam_shake = maxf(0.0, cam_shake - wall_dt * 1.35)
 	arena.step_vfx(wall_dt)
+	vfx.step(wall_dt)
 	hud.step_fx(wall_dt)
 	if hitstop <= 0.0:
 		for fighter in fighters:
@@ -378,6 +388,11 @@ func _step_replay() -> void:
 		fighters[i].set_flash(false)
 	for hit_ev in frame.hits:
 		arena.trigger_impact(hit_ev.contact_pt, hit_ev.tier)
+		var r_tier := "KO" if bool(hit_ev.ko) else str(hit_ev.tier)
+		vfx.burst(hit_ev.contact_pt, hit_ev.push_dir, r_tier)
+		if r_tier == "Guard Break" or r_tier == "KO":
+			var r_wave_col := Color("ff4a4a") if r_tier == "KO" else Color("ffd36b")
+			vfx.shockwave(Vector3(hit_ev.contact_pt.x, 0.02, hit_ev.contact_pt.z), r_wave_col)
 		arena.punch_camera(hit_ev.push_dir, hit_ev.push_mag * 0.6, -2.5 if hit_ev.tier == "Guard Break" else 0.0)
 		_play_tier_sfx(hit_ev.tier, hit_ev.ko)
 	hud.refresh(beat.units, run.fight, int(frame.beat_idx) + 1, "FULL-SPEED REPLAY  ·  BEAT %d/%d  ·  [SPACE] EXIT" % [int(frame.beat_idx) + 1, int(frame.beat_total)], false, true)
@@ -444,6 +459,11 @@ func _physics_process(delta: float) -> void:
 				push_dir = push_dir.normalized()
 			var push_mag := float({"Guard Break": 0.28, "Clean Hit": 0.18, "Parried Off-Balance": 0.14}.get(hit.tier, 0.08))
 			var impulse_dir := -push_dir if hit.tier == "Parried Off-Balance" else push_dir
+			var vfx_tier := "KO" if beat.units[target].hp == 0 else str(hit.tier)
+			vfx.burst(contact_pt, impulse_dir, vfx_tier)
+			if vfx_tier == "Guard Break" or vfx_tier == "KO":
+				var wave_col := Color("ff4a4a") if vfx_tier == "KO" else Color("ffd36b")
+				vfx.shockwave(Vector3(def_pos.x, 0.02, def_pos.z), wave_col)
 			fighters[target].visual_offset = impulse_dir * push_mag
 			shake_target = target
 			shake_dir = impulse_dir
@@ -470,6 +490,11 @@ func _physics_process(delta: float) -> void:
 	for i in 2:
 		var u: Dictionary = beat.units[i]
 		fighters[i].pose(u.move, u.posture, beat.elapsed, reactions[i])
+		var mv: String = u.move
+		if mv in [Beat.STEP, "Left", "Right", Beat.ROLL, Beat.SLIDE, Beat.RUSH, Beat.SWEEP]:
+			var c_tick := int(fighters[i].CLIP_MAP[mv].contact_tick)
+			if beat.elapsed == 4 or beat.elapsed == c_tick:
+				vfx.dust(fighters[i].position)
 	if hits or beat.elapsed == 27:
 		describe()
 	if beat.elapsed >= 45:

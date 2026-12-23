@@ -3,7 +3,7 @@ extends Node
 
 const PIXEL_SHADER := preload("res://shaders/pixel_dojo.gdshader")
 
-var enabled: bool = false
+var enabled: bool = true
 var _quad: MeshInstance3D
 var _mat: ShaderMaterial
 var _camera: Camera3D
@@ -13,6 +13,7 @@ func _ensure_material() -> void:
 	if _mat == null:
 		_mat = ShaderMaterial.new()
 		_mat.shader = PIXEL_SHADER
+		_mat.render_priority = Material.RENDER_PRIORITY_MIN
 
 
 func attach(camera: Camera3D) -> void:
@@ -35,6 +36,7 @@ func attach(camera: Camera3D) -> void:
 		camera.add_child(_quad)
 	elif _quad.get_parent() != camera:
 		_quad.reparent(camera, false)
+	set_enabled(enabled)
 
 
 func set_enabled(value: bool) -> void:
@@ -55,3 +57,13 @@ func toggle() -> bool:
 func set_slowmo(weight: float) -> void:
 	_ensure_material()
 	_mat.set_shader_parameter("slowmo_weight", clampf(weight, 0.0, 1.0))
+
+
+func set_grade(theme: Dictionary) -> void:
+	_ensure_material()
+	if theme.has("outline"):
+		_mat.set_shader_parameter("outline_color", theme.outline)
+	if theme.has("grade_shadow"):
+		_mat.set_shader_parameter("grade_shadow", theme.grade_shadow)
+	if theme.has("grade_light"):
+		_mat.set_shader_parameter("grade_light", theme.grade_light)

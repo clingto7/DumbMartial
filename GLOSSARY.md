@@ -67,3 +67,7 @@ _Avoid_: Stat boost, trinket, equipment
 **Full-Speed Replay（连续回放）**:
 Continuous `1.0×` playback stitching every Beat of a finished duel back-to-back without Decision Window slow-motion pauses.
 _Avoid_: Highlight reel, cutscene, video export
+
+**Stage Theme（道场主题）**:
+A Fight-indexed visual preset controlling dojo lighting, fog, architectural prop groups, lantern glow, and pixel-pass color grading across the 5-stage ladder.
+_Avoid_: Biome, map skin, level pack

@@ -39,6 +39,8 @@ var _is_player := true
 var _body_mat: StandardMaterial3D
 var _joint_mat: StandardMaterial3D
 var _marker_mat: StandardMaterial3D
+var _wrap_mat: StandardMaterial3D
+var _contact_shadow: MeshInstance3D
 var _rig_meshes: Array[MeshInstance3D] = []
 var _marker_meshes: Array[MeshInstance3D] = []
 var _trail_bars: Dictionary = {}
@@ -65,25 +67,33 @@ func setup(player: bool) -> void:
 	skeleton = skeletons[0]
 	anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 
-	var body_color := Color("dce4ea") if player else Color("d6c4ba")
+	var body_color := Color("cfc7b8") if player else Color("c2aa9c")
 	var joint_color := Color("1dbdb0") if player else Color("e0533c")
-	_apply_studio_materials(body_color, joint_color)
+	var wrap_color := Color("22303a") if player else Color("2b2b33")
+	_apply_studio_materials(body_color, joint_color, wrap_color)
 	_attach_team_markers(joint_color)
+	_attach_contact_shadow()
 	_attach_strike_trails()
 	_init_flash_materials()
 	pose("", "Stable", 0.0, "")
 
 
-func _apply_studio_materials(body_color: Color, joint_color: Color) -> void:
-	_body_mat = StandardMaterial3D.new()
-	_body_mat.albedo_color = body_color
-	_body_mat.roughness = 0.68
-	_body_mat.metallic = 0.06
+func _make_toon_mat(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mat.roughness = 1.0
+	mat.rim_enabled = true
+	mat.rim = 0.55
+	mat.rim_tint = 0.5
+	return mat
 
-	_joint_mat = StandardMaterial3D.new()
-	_joint_mat.albedo_color = joint_color
-	_joint_mat.roughness = 0.55
-	_joint_mat.metallic = 0.12
+
+func _apply_studio_materials(body_color: Color, joint_color: Color, wrap_color: Color) -> void:
+	_body_mat = _make_toon_mat(body_color)
+	_joint_mat = _make_toon_mat(joint_color)
+	_wrap_mat = _make_toon_mat(wrap_color)
 
 	_rig_meshes.clear()
 	for mesh_node in rig.find_children("*", "MeshInstance3D", true, false):
@@ -98,9 +108,7 @@ func _apply_studio_materials(body_color: Color, joint_color: Color) -> void:
 
 
 func _attach_team_markers(accent: Color) -> void:
-	_marker_mat = StandardMaterial3D.new()
-	_marker_mat.albedo_color = accent
-	_marker_mat.roughness = 0.45
+	_marker_mat = _make_toon_mat(accent)
 	_marker_meshes.clear()
 
 	if skeleton.find_bone("Head") >= 0:
@@ -118,6 +126,18 @@ func _attach_team_markers(accent: Color) -> void:
 		head_attach.add_child(band)
 		_marker_meshes.append(band)
 
+		# Two trailing headband tails behind the head
+		for side in [-1.0, 1.0]:
+			var tail := MeshInstance3D.new()
+			var tbox := BoxMesh.new()
+			tbox.size = Vector3(0.035, 0.012, 0.22)
+			tbox.material = _marker_mat
+			tail.mesh = tbox
+			tail.position = Vector3(0.035 * side, 0.045, -0.16)
+			tail.rotation_degrees = Vector3(-26.0, 16.0 * side, 0.0)
+			head_attach.add_child(tail)
+			_marker_meshes.append(tail)
+
 	if skeleton.find_bone("pelvis") >= 0:
 		var waist_attach := BoneAttachment3D.new()
 		waist_attach.bone_name = "pelvis"
@@ -134,6 +154,55 @@ func _attach_team_markers(accent: Color) -> void:
 		waist_attach.add_child(sash)
 		_marker_meshes.append(sash)
 
+		# Two short hanging belt ends in front of waist
+		for side: float in [-1.0, 1.0]:
+			var end_strip := MeshInstance3D.new()
+			var sbox := BoxMesh.new()
+			sbox.size = Vector3(0.040, 0.18, 0.015)
+			sbox.material = _marker_mat
+			end_strip.mesh = sbox
+			end_strip.position = Vector3(0.036 * side, -0.075, 0.118)
+			end_strip.rotation_degrees = Vector3(4.0, 0.0, 8.0 * side)
+			waist_attach.add_child(end_strip)
+			_marker_meshes.append(end_strip)
+
+	# Hand/wrist wraps on hand_l and hand_r
+	for hand_bone in ["hand_l", "hand_r"]:
+		if skeleton.find_bone(hand_bone) >= 0:
+			var hand_attach := BoneAttachment3D.new()
+			hand_attach.bone_name = hand_bone
+			skeleton.add_child(hand_attach)
+			var wrap := MeshInstance3D.new()
+			var wcyl := CylinderMesh.new()
+			wcyl.top_radius = 0.048
+			wcyl.bottom_radius = 0.048
+			wcyl.height = 0.10
+			wcyl.radial_segments = 10
+			wcyl.material = _wrap_mat
+			wrap.mesh = wcyl
+			wrap.position = Vector3(0.0, 0.02, 0.0)
+			hand_attach.add_child(wrap)
+			_marker_meshes.append(wrap)
+
+
+func _attach_contact_shadow() -> void:
+	_contact_shadow = MeshInstance3D.new()
+	_contact_shadow.name = "ContactShadow"
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.42
+	disc.bottom_radius = 0.42
+	disc.height = 0.004
+	disc.radial_segments = 20
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.albedo_color = Color(0.0, 0.0, 0.0, 0.42)
+	disc.material = smat
+	_contact_shadow.mesh = disc
+	_contact_shadow.position = Vector3(0.0, 0.008, 0.0)
+	_contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_contact_shadow)
+
 
 func _attach_strike_trails() -> void:
 	_trail_bars.clear()
@@ -149,8 +218,8 @@ func _attach_strike_trails() -> void:
 		box.size = Vector3(0.06, 0.06, 0.46)
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(0.28, 0.92, 1.0, 0.72)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		mat.albedo_color = Color(0.28, 0.92, 1.0, 1.0)
 		mi.mesh = box
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -187,6 +256,8 @@ func apply_profile(visual: Dictionary) -> void:
 			_joint_mat.albedo_color = accent_col
 		if _marker_mat:
 			_marker_mat.albedo_color = accent_col
+	if _wrap_mat:
+		_wrap_mat.albedo_color = visual.get("wrap", Color("2b2b33"))
 
 
 func set_flash(on: bool, tier: String = "Clean Hit") -> void:
@@ -288,9 +359,9 @@ func pose(move: String, posture: String, tick: float, reaction: String) -> void:
 				var bar: MeshInstance3D = _trail_bars[trail_bone]
 				var tmat: StandardMaterial3D = _trail_mats[trail_bone]
 				if bool(cfg.get("high", false)):
-					tmat.albedo_color = Color(0.28, 0.92, 1.0, 0.72) if _is_player else Color(1.0, 0.36, 0.28, 0.72)
+					tmat.albedo_color = Color(0.28, 0.92, 1.0, 1.0) if _is_player else Color(1.0, 0.36, 0.28, 1.0)
 				else:
-					tmat.albedo_color = Color(1.0, 0.80, 0.22, 0.72)
+					tmat.albedo_color = Color(1.0, 0.80, 0.22, 1.0)
 				bar.visible = true
 		return
 

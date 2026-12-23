@@ -12,7 +12,7 @@ const PROFILES := [
 		"agility": 3,
 		"ai_style": "fixed",
 		"relics": [],
-		"visual": {"scale": 1.0, "body": Color("d6c4ba"), "accent": Color("e0533c")},
+		"visual": {"scale": 1.0, "body": Color("c2aa9c"), "accent": Color("e0533c"), "wrap": Color("3a2a22")},
 		"pattern": [Beat.JAB, Beat.SWEEP, Beat.GUARD, Beat.STEP, Beat.JAB, "Right", Beat.SWEEP, "Left"],
 	},
 	{
@@ -21,7 +21,7 @@ const PROFILES := [
 		"agility": 4,
 		"ai_style": "fixed",
 		"relics": [],
-		"visual": {"scale": 1.05, "body": Color("c8c0ba"), "accent": Color("e86f38")},
+		"visual": {"scale": 1.05, "body": Color("b0a69e"), "accent": Color("e86f38"), "wrap": Color("3b3632")},
 		"pattern": [Beat.SWEEP, Beat.JAB, "Left", Beat.JAB, Beat.GUARD, Beat.SWEEP, Beat.STEP],
 	},
 	{
@@ -30,7 +30,7 @@ const PROFILES := [
 		"agility": 5,
 		"ai_style": "pressure",
 		"relics": ["corner_crusher"],
-		"visual": {"scale": 1.12, "body": Color("ccb6b0"), "accent": Color("e33b44")},
+		"visual": {"scale": 1.12, "body": Color("b89890"), "accent": Color("e33b44"), "wrap": Color("2a0f12")},
 		"pattern": [Beat.CROSS, Beat.HOOK, Beat.SLIDE, Beat.RUSH, Beat.ROLL, Beat.SWEEP, Beat.GUARD],
 	},
 	{
@@ -39,7 +39,7 @@ const PROFILES := [
 		"agility": 6,
 		"ai_style": "evasive",
 		"relics": ["flow_state"],
-		"visual": {"scale": 0.94, "body": Color("b8c4d8"), "accent": Color("48a8f0")},
+		"visual": {"scale": 0.94, "body": Color("96a6be"), "accent": Color("48a8f0"), "wrap": Color("14202c")},
 		"pattern": [Beat.SLIDE, Beat.HOOK, Beat.ROLL, Beat.CROSS, Beat.JAB, "Left", Beat.SLIDE],
 	},
 	{
@@ -48,7 +48,7 @@ const PROFILES := [
 		"agility": 6,
 		"ai_style": "adaptive",
 		"relics": ["loaded_bones", "drunken_stance"],
-		"visual": {"scale": 1.16, "body": Color("2a3140"), "accent": Color("f5b942")},
+		"visual": {"scale": 1.16, "body": Color("2a3140"), "accent": Color("f5b942"), "wrap": Color("0d0b10")},
 		"pattern": [Beat.HOOK, Beat.SLIDE, Beat.CROSS, Beat.ROLL, Beat.RUSH, Beat.JAB, Beat.SWEEP],
 	},
 ]

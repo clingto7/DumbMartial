@@ -3,6 +3,10 @@ extends Node3D
 const Beat = preload("res://beat.gd")
 
 var camera: Camera3D
+var world_env: WorldEnvironment
+var key_light: DirectionalLight3D
+var rim_light: DirectionalLight3D
+var stage: Node3D
 var telegraph_node := Node3D.new()
 var telegraph_mesh := MeshInstance3D.new()
 var telegraph_mat := StandardMaterial3D.new()
@@ -45,51 +49,60 @@ func _ready() -> void:
 	camera.position = Vector3(0.0, 2.35, 6.4)
 	camera.look_at(Vector3(0.0, 0.98, 0.0))
 
-	var world := WorldEnvironment.new()
-	world.environment = Environment.new()
-	world.environment.background_mode = Environment.BG_COLOR
-	world.environment.background_color = Color("0f1522")
-	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	world.environment.ambient_light_color = Color("bfd5ff")
-	world.environment.ambient_light_energy = 0.55
-	add_child(world)
+	world_env = WorldEnvironment.new()
+	world_env.environment = Environment.new()
+	world_env.environment.background_mode = Environment.BG_COLOR
+	world_env.environment.background_color = Color("1b1410")
+	world_env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	world_env.environment.ambient_light_color = Color("ffe2c0")
+	world_env.environment.ambient_light_energy = 0.50
+	world_env.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	world_env.environment.fog_enabled = true
+	world_env.environment.fog_density = 0.018
+	world_env.environment.fog_light_color = Color("1b1410")
+	world_env.environment.glow_enabled = false
+	add_child(world_env)
 
-	var key_light := DirectionalLight3D.new()
+	key_light = DirectionalLight3D.new()
 	add_child(key_light)
-	key_light.rotation_degrees = Vector3(-52, -32, 0)
+	key_light.rotation_degrees = Vector3(-50, -32, 0)
 	key_light.shadow_enabled = true
-	key_light.light_energy = 1.4
+	key_light.light_energy = 1.3
 
-	var rim_light := DirectionalLight3D.new()
+	rim_light = DirectionalLight3D.new()
 	add_child(rim_light)
 	rim_light.rotation_degrees = Vector3(-28, 155, 0)
 	rim_light.shadow_enabled = false
-	rim_light.light_color = Color("a6d8ff")
-	rim_light.light_energy = 0.62
+	rim_light.light_color = Color("9fc8ff")
+	rim_light.light_energy = 0.5
 
-	# Enclosed 2.5D Arena floor, depth grid & corner boundaries
-	block(Vector3(0, -0.18, 0), Vector3(10.6, 0.35, 5.4), Color("28354b"))
-	for i in range(-10, 11):
-		block(Vector3(i * 0.5, 0, 0), Vector3(0.014, 0.008, 4.8), Color("465773"))
-	for i in range(-4, 5):
-		block(Vector3(0, 0, i * 0.5), Vector3(10, 0.008, 0.014), Color("465773"))
-	for side in [-1, 1]:
-		var accent := Color("45dace") if side < 0 else Color("ff785a")
-		block(Vector3(5.15 * side, 0.12, 0), Vector3(0.27, 0.25, 5.4), accent)
-		block(Vector3(0, 0.05, 2.55 * side), Vector3(10, 0.1, 0.23), Color("78859a"))
-		block(Vector3(0.85 * side, 0.006, 0), Vector3(0.055, 0.01, 1.05), accent)
-		for z in [-1, 1]:
-			block(Vector3(5.12 * side, 0.29, 2.52 * z), Vector3(0.36, 0.59, 0.36), accent)
-			block(Vector3(0, 0.006, 2.37 * z), Vector3(10, 0.01, 0.04), Color("e1e1cf"))
-	for i in 64:
-		var angle := TAU * i / 64.0
-		var ring_seg := block(Vector3(sin(angle), 0.006, cos(angle)) * 1.6, Vector3(0.16, 0.01, 0.033), Color("9fb0c4"))
-		ring_seg.rotation.y = angle
+	stage = preload("res://stage_art.gd").new()
+	add_child(stage)
+	apply_stage(0)
 
 	_setup_telegraph_corridor()
 	_setup_player_preview()
 	_setup_posture_rings()
 	_setup_impact_burst()
+
+
+func apply_stage(index: int) -> Dictionary:
+	var i := clampi(index, 0, 4)
+	var theme: Dictionary = stage.apply_theme(i)
+	if world_env and world_env.environment:
+		var env := world_env.environment
+		env.background_color = theme.bg
+		env.ambient_light_color = theme.ambient
+		env.ambient_light_energy = float(theme.ambient_energy)
+		env.fog_light_color = theme.fog
+	if key_light:
+		key_light.light_color = theme.key
+		key_light.light_energy = float(theme.key_energy)
+		key_light.rotation_degrees = theme.key_rot
+	if rim_light:
+		rim_light.light_color = theme.rim
+		rim_light.light_energy = float(theme.get("rim_energy", 0.55))
+	return theme
 
 
 func _setup_zone(node: Node3D, mesh: MeshInstance3D, mat: StandardMaterial3D, color: Color) -> void:

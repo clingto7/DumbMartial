@@ -38,6 +38,8 @@ const TELEGRAPH_HINTS := {
 
 var log_label: Label
 var _health: Array[Label] = []
+var _chips: Array[ColorRect] = []
+var _chip_targets: Array[float] = [float(BAR_WIDTH), float(BAR_WIDTH)]
 var _bars: Array[ColorRect] = []
 var _postures: Array[Label] = []
 var _relic_labels: Array[Label] = []
@@ -50,6 +52,7 @@ var _timer: ColorRect
 var _deck_button: Button
 var _pixel_button: Button
 var _mute_button: Button
+var _stage_name := ""
 
 var _telegraph_box: ColorRect
 var _telegraph_label: Label
@@ -64,7 +67,14 @@ var _dice_label: Label
 var _dice_timer := 0.0
 var _dice_base_pos := Vector2.ZERO
 
+var _stage_card_box: ColorRect
+var _stage_card_label: Label
+var _stage_card_timer := 0.0
+
 var _btn_normal_style: StyleBoxFlat
+var _btn_hover_style: StyleBoxFlat
+var _btn_pressed_style: StyleBoxFlat
+var _btn_disabled_style: StyleBoxFlat
 var _btn_empowered_style: StyleBoxFlat
 
 var overlay: Control
@@ -73,11 +83,16 @@ var upgrade_label: Label
 
 func _ready() -> void:
 	_btn_normal_style = _style(Color("#202d42"))
-	_btn_empowered_style = _style(Color("#38311f"))
+	_btn_hover_style = _style(Color("#325065"))
+	_btn_pressed_style = _style(Color("#236170"))
+	_btn_disabled_style = _style(Color("#192235"))
+	_btn_empowered_style = _style(Color("#38311f"), true)
 	_box(Rect2(0, 0, 1280, 128), INK)
+	_box(Rect2(0, 126, 640, 2), CYAN)
+	_box(Rect2(640, 126, 640, 2), CORAL)
 	_fighter_panel(40, "PLAYER", CYAN, false)
 	_enemy_title = _fighter_panel(740, "OPPONENT", CORAL, true)
-	_fight = _label(Rect2(540, 10, 200, 20), "", 13, MUTED)
+	_fight = _label(Rect2(544, 8, 192, 20), "", 12, MUTED)
 	_beat = _label(Rect2(540, 30, 200, 36), "", 26, TEXT)
 
 	_deck_button = _make_pill(Rect2(545, 70, 190, 24), "[D] DECK: OFF", CYAN, deck_toggled)
@@ -109,7 +124,14 @@ func _ready() -> void:
 	_dice_box.visible = false
 	_dice_label.visible = false
 
+	_stage_card_box = _box(Rect2(0, 300, 1280, 56), Color("#0d131fc0"))
+	_stage_card_label = _label(Rect2(0, 300, 1280, 56), "", 26, GOLD)
+	_stage_card_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_card_box.visible = false
+	_stage_card_label.visible = false
+
 	_box(Rect2(0, 550, 1280, 170), INK)
+	_box(Rect2(0, 550, 1280, 2), TRACK)
 	log_label = _label(Rect2(40, 556, 1200, 32), "", 18, TEXT)
 	_phase = _label(Rect2(40, 594, 210, 24), "", 15, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_box(Rect2(260, 603, 860, 6), TRACK)
@@ -138,6 +160,7 @@ func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> Label
 	_health.append(_label(Rect2(x, 12, BAR_WIDTH, 32), "", 20, TEXT, inner))
 	var track := Rect2(x, 48, BAR_WIDTH, 16)
 	_box(track, TRACK)
+	_chips.append(_box(track, Color("#ffffffb0")))
 	_bars.append(_box(track, tint))
 	for mark in range(1, 10):
 		_box(Rect2(x + mark * 50 - 1, 48, 2, 16), INK)
@@ -152,10 +175,10 @@ func _move_button(index: int, move: String) -> void:
 	button.add_theme_font_size_override("font_size", 14)
 	button.add_theme_color_override("font_color", TEXT)
 	button.add_theme_color_override("font_disabled_color", MUTED)
-	button.add_theme_stylebox_override("normal", _style(Color("#202d42")))
-	button.add_theme_stylebox_override("hover", _style(Color("#325065")))
-	button.add_theme_stylebox_override("pressed", _style(Color("#236170")))
-	button.add_theme_stylebox_override("disabled", _style(Color("#192235")))
+	button.add_theme_stylebox_override("normal", _btn_normal_style)
+	button.add_theme_stylebox_override("hover", _btn_hover_style)
+	button.add_theme_stylebox_override("pressed", _btn_pressed_style)
+	button.add_theme_stylebox_override("disabled", _btn_disabled_style)
 	button.disabled = true
 	button.pressed.connect(picked.emit.bind(index))
 	button.mouse_entered.connect(move_hovered.emit.bind(index))
@@ -173,11 +196,19 @@ func _format_move_label(move: String) -> String:
 	return title if tag.is_empty() else "%s\n%s" % [title, tag]
 
 
-func _style(fill: Color) -> StyleBoxFlat:
+func _style(fill: Color, empowered: bool = false) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = fill
 	style.set_corner_radius_all(5)
 	style.content_margin_left = 36
+	style.border_width_bottom = 3
+	if empowered:
+		style.border_width_left = 2
+		style.border_width_top = 2
+		style.border_width_right = 2
+		style.border_color = GOLD
+	else:
+		style.border_color = fill.darkened(0.4)
 	return style
 
 
@@ -185,6 +216,8 @@ func _flat_style(fill: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = fill
 	style.set_corner_radius_all(4)
+	style.border_width_bottom = 3
+	style.border_color = fill.darkened(0.4)
 	return style
 
 
@@ -262,7 +295,48 @@ func clear_dice_burst() -> void:
 	_dice_label.visible = false
 
 
+func set_stage_name(stage_name: String) -> void:
+	_stage_name = stage_name
+
+
+func show_stage_card(fight_no: int, enemy: String, stage_name: String, accent: Color) -> void:
+	_stage_card_label.text = "FIGHT %02d  —  %s  ·  %s" % [fight_no, enemy, stage_name]
+	_stage_card_label.add_theme_color_override("font_color", accent.lightened(0.28))
+	_stage_card_box.modulate.a = 1.0
+	_stage_card_label.modulate.a = 1.0
+	_stage_card_box.visible = true
+	_stage_card_label.visible = true
+	_stage_card_timer = 1.2
+
+
+func _hide_stage_card() -> void:
+	_stage_card_timer = 0.0
+	if _stage_card_box:
+		_stage_card_box.visible = false
+	if _stage_card_label:
+		_stage_card_label.visible = false
+
+
 func step_fx(delta: float) -> void:
+	for i in mini(2, _chips.size()):
+		var target_w: float = _chip_targets[i]
+		if _chips[i].size.x > target_w:
+			_chips[i].size.x = lerpf(_chips[i].size.x, target_w, clampf(delta * 3.0, 0.0, 1.0))
+			if absf(_chips[i].size.x - target_w) < 0.5:
+				_chips[i].size.x = target_w
+		else:
+			_chips[i].size.x = target_w
+		if i == 1:
+			_chips[1].position.x = 1240.0 - _chips[1].size.x
+
+	if _stage_card_timer > 0.0:
+		_stage_card_timer = maxf(0.0, _stage_card_timer - delta)
+		var alpha := clampf(_stage_card_timer / 0.45, 0.0, 1.0)
+		_stage_card_box.modulate.a = alpha
+		_stage_card_label.modulate.a = alpha
+		if _stage_card_timer <= 0.0:
+			_hide_stage_card()
+
 	if _dice_timer <= 0.0:
 		return
 	_dice_timer = maxf(0.0, _dice_timer - delta)
@@ -292,9 +366,14 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 		var p_mod: int = Beat.DEFENSE.get(p_name, 0)
 		var mod_str := "(0)" if p_mod == 0 else "(%d)" % p_mod
 		_health[i].text = "%d HP" % hp
-		_bars[i].size.x = BAR_WIDTH * hp / 100.0
+		var bar_w: float = BAR_WIDTH * hp / 100.0
+		_bars[i].size.x = bar_w
+		_chip_targets[i] = bar_w
+		if _chips[i].size.x < bar_w:
+			_chips[i].size.x = bar_w
 		if i == 1:
 			_bars[i].position.x = 1240 - _bars[i].size.x
+			_chips[1].position.x = 1240 - _chips[1].size.x
 		_postures[i].text = "POSTURE  %s %s    F %d   A %d" % [
 			p_name.to_upper(), mod_str, units[i].force, units[i].agility]
 		var p_color := MUTED
@@ -304,7 +383,13 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 			p_color = AMBER
 		_postures[i].add_theme_color_override("font_color", p_color)
 		_relic_labels[i].text = _format_relic_line(units[i].get("relics", []), i == 0)
-	_fight.text = "REPLAY" if replay_mode else "FIGHT  %02d" % fight_number
+	var fight_txt := "REPLAY" if replay_mode else ("FIGHT %02d · %s" % [fight_number, _stage_name] if not _stage_name.is_empty() else "FIGHT  %02d" % fight_number)
+	_fight.text = fight_txt
+	var fight_font := _fight.get_theme_font("font")
+	var fpx := 12
+	while fpx > 8 and fight_font.get_string_size(fight_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, fpx).x > 188:
+		fpx -= 1
+	_fight.add_theme_font_size_override("font_size", fpx)
 	_beat.text = "BEAT %02d" % beat_number
 	log_label.text = log_text
 	var font := log_label.get_theme_font("font")
@@ -359,6 +444,7 @@ func set_upgrade(text: String) -> void:
 
 
 func clear_result() -> void:
+	_hide_stage_card()
 	if overlay:
 		overlay.hide()
 		overlay.queue_free()
