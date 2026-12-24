@@ -3,6 +3,7 @@ extends CanvasLayer
 ## and an explicit Disco-Elysium-style animated 2d6 Dice Roll widget.
 
 const Beat = preload("res://beat.gd")
+const MoveCatalog = preload("res://move_catalog.gd")
 const Relics = preload("res://relics.gd")
 
 const INK := Color("#0d121d")
@@ -84,11 +85,19 @@ var _stage_name := ""
 var _phase_dot: ColorRect
 
 var _move_bgs: Array[Panel] = []
+var _move_bars: Array[ColorRect] = []
 var _move_nums: Array[Label] = []
 var _move_names: Array[Label] = []
+var _move_tags: Array[Label] = []
+var _cat_panels: Array[Panel] = []
+var _cat_labels: Array[Label] = []
+var _cat_page_label: Label
+var _support_label: Label
 var _move_style_normal: StyleBoxFlat
 var _move_style_selected: StyleBoxFlat
 var _move_style_empowered: StyleBoxFlat
+var _cat_style_normal: StyleBoxFlat
+var _cat_style_active: StyleBoxFlat
 var _selected_move_idx := 0
 
 var _odds_panel: Panel
@@ -152,9 +161,11 @@ var upgrade_label: Label
 
 func _ready() -> void:
 	_dice_shuffle_rng.seed = 4242
-	_move_style_normal = _panel_style(Color("#121a28c8"), Color("#2c3c56a8"), 1, 2)
-	_move_style_selected = _panel_style(Color("#1b2e42e8"), CYAN, 2, 3)
-	_move_style_empowered = _panel_style(Color("#2a2415d8"), GOLD, 2, 3)
+	_move_style_normal = _panel_style(Color("#0c111cd4"), Color("#2c3c5699"), 1, 3)
+	_move_style_selected = _panel_style(Color("#122a3bf5"), CYAN, 3, 4)
+	_move_style_empowered = _panel_style(Color("#2a2212e0"), GOLD, 2, 3)
+	_cat_style_normal = _panel_style(Color("#0b0f18b8"), Color("#2c3c5688"), 1, 2)
+	_cat_style_active = _panel_style(Color("#1d2b3ce8"), GOLD, 2, 3)
 
 	_build_combat_hud()
 	_build_dice_widget()
@@ -181,9 +192,9 @@ func _build_combat_hud() -> void:
 	_beat = _label_in(_combat_root, Rect2(540, 28, 200, 34), "", 26, TEXT)
 	_phase_dot = _box_in(_combat_root, Rect2(624, 66, 32, 3), CYAN)
 
-	# Compact enemy wind-up pill under center beat
-	_telegraph_box = _styled_panel(_combat_root, Rect2(500, 76, 280, 28), _panel_style(Color("#241219d8"), CORAL, 1, 2))
-	_telegraph_label = _label_in(_combat_root, Rect2(506, 76, 268, 28), "", 13, CORAL)
+	# Compact enemy wind-up / Insight pill under center beat (wider for Insight candidate cues)
+	_telegraph_box = _styled_panel(_combat_root, Rect2(370, 76, 540, 30), _panel_style(Color("#241219e4"), CORAL, 2, 3))
+	_telegraph_label = _label_in(_combat_root, Rect2(380, 76, 520, 30), "", 14, CORAL)
 	_telegraph_box.visible = false
 	_telegraph_label.visible = false
 
@@ -199,34 +210,58 @@ func _build_combat_hud() -> void:
 	_stage_card_box.visible = false
 	_stage_card_label.visible = false
 
-	# Non-spoiler spatial & speed matchup causal badge (Scheme A+B)
-	_matchup_panel = _styled_panel(_combat_root, Rect2(430, 582, 420, 26), _panel_style(Color("#0d121de8"), CYAN, 1, 2))
-	_matchup_label = _label_in(_combat_root, Rect2(440, 582, 400, 26), "", 12, CYAN)
+	# High-contrast surgical matchup & anatomical verdict strip
+	_matchup_panel = _styled_panel(_combat_root, Rect2(350, 514, 580, 30), _panel_style(Color("#0a0f18f0"), CYAN, 2, 3))
+	_matchup_label = _label_in(_combat_root, Rect2(360, 514, 560, 30), "", 15, CYAN)
 	_matchup_panel.visible = false
 	_matchup_label.visible = false
 
-	# Compact Disco-Elysium check odds badge above the move strip
-	_odds_panel = _styled_panel(_combat_root, Rect2(430, 614, 420, 28), _panel_style(Color("#0d121de0"), GOLD, 1, 2))
-	_odds_label = _label_in(_combat_root, Rect2(440, 614, 400, 28), "", 13, GOLD)
+	# Selected move spec + check odds + support/stance readout
+	_odds_panel = _styled_panel(_combat_root, Rect2(350, 548, 580, 26), _panel_style(Color("#0b101be6"), GOLD, 1, 2))
+	_odds_label = _label_in(_combat_root, Rect2(360, 548, 560, 26), "", 13, GOLD)
 	_odds_panel.visible = false
 	_odds_label.visible = false
 
-	# Minimal bottom floating move strip (freeze-frame selector)
-	var strip_w := 134.0
+	# 6-tab posture-gated category selector strip ([Q] CORE / PUNCH / KICK / SLIP / GUARD / STEP [E])
+	_cat_panels.clear()
+	_cat_labels.clear()
+	var tab_names := ["CORE", "PUNCH", "KICK", "SLIP", "GUARD", "STEP"]
+	var tab_w := 92.0
+	var tab_gap := 8.0
+	var tab_total := tab_w * 6.0 + tab_gap * 5.0
+	var tab_x := (1280.0 - tab_total) * 0.5
+	_label_in(_combat_root, Rect2(tab_x - 36, 580, 32, 24), "[Q]", 12, GOLD)
+	for c in 6:
+		var cx := tab_x + c * (tab_w + tab_gap)
+		var cp := _styled_panel(_combat_root, Rect2(cx, 580, tab_w, 24), _cat_style_normal)
+		var cl := _label_in(cp, Rect2(0, 0, tab_w, 24), tab_names[c], 12, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		_cat_panels.append(cp)
+		_cat_labels.append(cl)
+	_label_in(_combat_root, Rect2(tab_x + tab_total + 4, 580, 32, 24), "[E]", 12, GOLD)
+	_cat_page_label = _label_in(_combat_root, Rect2(tab_x + tab_total + 40, 580, 150, 24), "", 12, CYAN, HORIZONTAL_ALIGNMENT_LEFT)
+	_support_label = _label_in(_combat_root, Rect2(40, 580, 260, 24), "", 12, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+
+	# Bold Ink-Lantern tactical move cards (tall, high-contrast, selected card pops upward!)
+	var strip_w := 162.0
 	var gap := 10.0
 	var total_w := strip_w * 6.0 + gap * 5.0
 	var start_x := (1280.0 - total_w) * 0.5
 	for i in 6:
 		var rx := start_x + i * (strip_w + gap)
-		var bg := _styled_panel(_combat_root, Rect2(rx, 650, strip_w, 36), _move_style_normal)
+		var bg := _styled_panel(_combat_root, Rect2(rx, 616, strip_w, 68), _move_style_normal)
 		_move_bgs.append(bg)
-		var num := _label_in(_combat_root, Rect2(rx + 8, 650, 22, 36), str(i + 1), 15, CYAN, HORIZONTAL_ALIGNMENT_CENTER)
+		var bar := _box_in(bg, Rect2(0, 0, strip_w, 4), CYAN)
+		bar.visible = false
+		_move_bars.append(bar)
+		var num := _label_in(bg, Rect2(8, 8, 22, 24), str(i + 1), 15, CYAN, HORIZONTAL_ALIGNMENT_LEFT)
 		_move_nums.append(num)
-		var nm := _label_in(_combat_root, Rect2(rx + 28, 650, strip_w - 34, 36), "", 13, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+		var nm := _label_in(bg, Rect2(28, 7, strip_w - 34, 28), "", 15, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 		_move_names.append(nm)
+		var tg := _label_in(bg, Rect2(8, 38, strip_w - 16, 22), "", 11, MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+		_move_tags.append(tg)
 
 	# Quiet bottom ticker line (preserves combat log text & test assertions)
-	log_label = _label_in(_combat_root, Rect2(40, 692, 1200, 20), "", 12, Color("#abbad2c8"))
+	log_label = _label_in(_combat_root, Rect2(40, 694, 1200, 20), "", 12, Color("#abbad2c8"))
 
 
 func _build_dice_widget() -> void:
@@ -566,21 +601,55 @@ func set_matchup_badge(text: String, kind: String, show: bool) -> void:
 		_matchup_label.add_theme_color_override("font_color", col)
 
 
+func set_category_state(cat_idx: int, support: String, stance: String, page_idx: int, page_total: int, deciding: bool) -> void:
+	var is_grounded := support in MoveCatalog.SUPPORT_GROUNDED
+	for c in _cat_panels.size():
+		_cat_panels[c].visible = deciding and not is_grounded
+		var active := (c == cat_idx)
+		_cat_panels[c].add_theme_stylebox_override("panel", _cat_style_active if active else _cat_style_normal)
+		_cat_labels[c].add_theme_color_override("font_color", GOLD if active else MUTED)
+	if _cat_page_label:
+		_cat_page_label.visible = deciding
+		if is_grounded:
+			_cat_page_label.text = "GROUNDED RECOVERY"
+		elif page_total > 1:
+			_cat_page_label.text = "PAGE %d/%d  (←/→)" % [page_idx + 1, page_total]
+		else:
+			_cat_page_label.text = ""
+	if _support_label:
+		_support_label.visible = deciding
+		_support_label.text = "%s · %s" % [support.replace("_", " "), stance]
+
+
 func set_selected_move(index: int, move_name: String, check_info: Dictionary, deciding: bool) -> void:
 	_selected_move_idx = index
 	for i in _move_bgs.size():
-		if deciding and i == _selected_move_idx:
+		var is_sel := deciding and (i == _selected_move_idx)
+		_move_bgs[i].position.y = 602.0 if is_sel else 616.0
+		_move_bgs[i].modulate.a = 1.0 if (is_sel or not deciding) else 0.72
+		if i < _move_bars.size():
+			_move_bars[i].visible = is_sel
+		if is_sel:
 			_move_bgs[i].add_theme_stylebox_override("panel", _move_style_selected)
+		else:
+			_move_bgs[i].add_theme_stylebox_override("panel", _move_style_normal)
 	if deciding and not check_info.is_empty():
 		var stat_name := str(STAT_SHORT.get(str(check_info.stat), "FORCE"))
 		var pct := int(check_info.pct)
 		var accent := CYAN if pct >= 70 else (GOLD if pct >= 45 else CORAL)
-		_odds_label.text = "%s  ·  %s %+d  ·  DC %d  ·  %d%%" % [
-			SHORT_MOVE_NAMES.get(move_name, move_name.to_upper()),
+		var m := MoveCatalog.get_move(move_name)
+		var speed_f := int(m.get("active_start", 0))
+		if speed_f <= 0:
+			speed_f = int(m.get("iasa", 18))
+		var risky_tag := "ROLL %d%%" % pct if bool(m.get("risky", false)) else "INSTANT"
+		var end_sup := str(m.get("end_support", "TWO_FEET")).replace("_", " ")
+		_odds_label.text = "%s · %dF · %s (%s %+d) · END: %s" % [
+			str(m.get("short", SHORT_MOVE_NAMES.get(move_name, move_name.to_upper()))),
+			speed_f,
+			risky_tag,
 			stat_name,
 			int(check_info.mod),
-			int(check_info.dc),
-			pct,
+			end_sup,
 		]
 		_odds_label.add_theme_color_override("font_color", accent)
 		_odds_panel.visible = true
@@ -592,9 +661,16 @@ func set_selected_move(index: int, move_name: String, check_info: Dictionary, de
 
 func set_moves(hand: Array, _deck_mode: bool, _draw_count: int, _discard_count: int,
 		enemy_title: String, units: Array = []) -> void:
-	for i in mini(_move_names.size(), hand.size()):
+	for i in _move_bgs.size():
+		if i >= hand.size():
+			_move_bgs[i].visible = false
+			continue
+		_move_bgs[i].visible = true
 		var m := str(hand[i])
-		_move_names[i].text = SHORT_MOVE_NAMES.get(m, m.to_upper())
+		var mdata := MoveCatalog.get_move(m)
+		_move_names[i].text = str(mdata.get("short", SHORT_MOVE_NAMES.get(m, m.to_upper())))
+		if i < _move_tags.size():
+			_move_tags[i].text = str(mdata.get("tag", Beat.MOVE_TAGS.get(m, "")))
 		var empowered := false
 		if units.size() == 2:
 			empowered = Relics.is_empowered(units[0], units[1], m, Beat.STRIKES)
@@ -602,8 +678,16 @@ func set_moves(hand: Array, _deck_mode: bool, _draw_count: int, _discard_count: 
 		_move_nums[i].add_theme_color_override("font_color", GOLD if empowered else CYAN)
 		if i == _selected_move_idx:
 			_move_bgs[i].add_theme_stylebox_override("panel", _move_style_selected)
+			_move_bgs[i].position.y = 602.0
+			_move_bgs[i].modulate.a = 1.0
+			if i < _move_bars.size():
+				_move_bars[i].visible = true
 		else:
 			_move_bgs[i].add_theme_stylebox_override("panel", _move_style_empowered if empowered else _move_style_normal)
+			_move_bgs[i].position.y = 616.0
+			_move_bgs[i].modulate.a = 0.72
+			if i < _move_bars.size():
+				_move_bars[i].visible = false
 	_enemy_title.text = enemy_title
 
 

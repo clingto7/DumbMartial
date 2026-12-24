@@ -23,8 +23,13 @@ var saved_result := ""
 var saved_phase := ""
 var title_cursor := 0
 var pause_cursor := 0
+var category_idx := 0
+var active_moves: Array[String] = []
 var selected_move := 0
 var intent := ""
+var insight_locked := true
+var insight_candidates: Array[String] = []
+var assumed_enemy_idx := 0
 
 var pending_sim: Dictionary = {}
 var _pre_clash_units: Array = []
@@ -142,6 +147,7 @@ func show_title() -> void:
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
+	arena.clear_threat_preview()
 	_hide_ghosts()
 	_hide_ghosts()
 	vfx.reset()
@@ -262,6 +268,7 @@ func start_replay() -> void:
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
+	arena.clear_threat_preview()
 	_hide_ghosts()
 
 
@@ -303,7 +310,11 @@ func restart() -> void:
 	shake_target = -1
 	saved_result = ""
 	saved_phase = ""
+	category_idx = 0
 	selected_move = 0
+	insight_locked = true
+	insight_candidates.clear()
+	assumed_enemy_idx = 0
 	pending_sim = {}
 	_slow_tail = 0.0
 	_pending_slow_tail = 0.0
@@ -370,6 +381,8 @@ func opening() -> void:
 	run.apply_stance_gated_hand()
 	var enemy_u: Dictionary = beat.units[1]
 	var enemy_busy: bool = Beat.enemy_busy_check(enemy_u)
+	insight_candidates.clear()
+	assumed_enemy_idx = 0
 	if not enemy_busy:
 		beat.begin()
 		intent = run.telegraph(number)
@@ -385,11 +398,13 @@ func opening() -> void:
 	phase = "DecisionWindow"
 	Engine.time_scale = 1.0
 	_set_mouse_locked(true)
-	selected_move = clampi(selected_move, 0, maxi(0, run.hand.size() - 1))
+	_rebuild_active_moves()
+	selected_move = clampi(selected_move, 0, maxi(0, active_moves.size() - 1))
 	reactions = ["", str(enemy_u.get("anim_reaction", ""))]
 	shake_target = -1
 	pending_sim = {}
 	arena.clear_cut()
+	arena.clear_threat_preview()
 	pixel_stage.clear_impact()
 	pixel_stage.set_slowmo(0.55)
 	vfx.clear_arcs()
@@ -404,16 +419,17 @@ func opening() -> void:
 		fighters[i].position = Vector3(u.pos.x, 0.0, u.pos.y)
 		fighters[i].rotation.y = atan2(-u.facing.x, -u.facing.y)
 		fighters[i].apply_stance_visual("OFF-BALANCE" if u.posture == "Off-Balance" else str(u.get("stance", "ORTHODOX")))
+		var sup_s := str(u.get("support", "TWO_FEET"))
 		if i == 0:
 			if number == 1:
-				fighters[0].pose("", u.posture, 0.55, "")
+				fighters[0].pose("", u.posture, 0.55, "", -1.0, sup_s)
 		else:
 			if str(u.get("state", "READY")) == "HITSTUN":
-				fighters[1].pose(str(u.move), u.posture, float(maxi(2, int(u.state_tick) + 2)), str(u.get("anim_reaction", "Clean Hit")))
+				fighters[1].pose(str(u.move), u.posture, float(maxi(2, int(u.state_tick) + 2)), str(u.get("anim_reaction", "Clean Hit")), -1.0, sup_s)
 			elif str(u.get("state", "READY")) == "ACTION":
-				fighters[1].pose(str(u.move), u.posture, float(maxi(2, int(u.state_tick))), "", float(beat.effective_tick(1, str(u.move))))
+				fighters[1].pose(str(u.move), u.posture, float(maxi(2, int(u.state_tick))), "", float(beat.effective_tick(1, str(u.move))), sup_s)
 			else:
-				fighters[1].pose(intent, u.posture, 0.45, "")
+				fighters[1].pose(intent, u.posture, 0.45, "", -1.0, sup_s)
 	arena.set_telegraph(beat.units[1].pos, beat.units[1].facing, intent, not enemy_busy or str(enemy_u.get("state", "")) == "ACTION")
 	arena.set_postures(beat.units)
 	hud.clear_callout()
@@ -422,24 +438,80 @@ func opening() -> void:
 	var custom_telegraph := ""
 	var fog_telegraph := false
 	if str(enemy_u.get("state", "READY")) == "HITSTUN":
-		custom_telegraph = "STUNNED · %dF ADV" % int(enemy_u.get("hitstun", 0))
+		insight_locked = true
+		custom_telegraph = "STUNNED · %dF ADVANTAGE" % int(enemy_u.get("hitstun", 0))
 	elif str(enemy_u.get("state", "READY")) == "ACTION":
+		insight_locked = true
 		var rem_f := maxi(0, int(enemy_u.get("move_total", 30)) - int(enemy_u.get("state_tick", 0)))
-		custom_telegraph = "MID-ACTION · %s (%dF)" % [intent.to_upper(), rem_f]
+		custom_telegraph = "COMMITTED · %s (%dF LEFT)" % [intent.to_upper(), rem_f]
 	else:
-		var ins_gap := int(enemy_u.get("insight", 2)) - int(beat.units[0].get("insight", 2))
+		# Option A Neutral Insight Read:
+		# High Insight locks exact intent; even/low Insight reveals 3 candidates (TAB to test in Ghost); extreme gap blurs to fog.
+		var p_ins := int(beat.units[0].get("insight", 2))
+		var e_ins := int(enemy_u.get("insight", 2))
+		var ins_gap := e_ins - p_ins
 		if ins_gap >= 3:
+			insight_locked = false
+			insight_candidates = run.telegraph_candidates(number, intent)
 			fog_telegraph = true
-		elif ins_gap == 2:
-			# Silent background Insight check: pierce telegraph fog on success
-			var roll_i := _insight_rng.randi_range(1, 6) + _insight_rng.randi_range(1, 6) + int(beat.units[0].get("insight", 2))
-			if roll_i >= 9:
+		elif p_ins >= e_ins + 1:
+			insight_locked = true
+			custom_telegraph = "INSIGHT LOCKED · %s" % intent.to_upper()
+		else:
+			var roll_i := _insight_rng.randi_range(1, 6) + _insight_rng.randi_range(1, 6) + p_ins
+			if roll_i >= 9 + maxi(0, ins_gap):
+				insight_locked = true
 				custom_telegraph = "INSIGHT READ · %s" % intent.to_upper()
 			else:
-				fog_telegraph = true
+				insight_locked = false
+				insight_candidates = run.telegraph_candidates(number, intent)
+				custom_telegraph = _format_insight_candidates()
 	hud.set_telegraph(intent, fog_telegraph, custom_telegraph)
 	refresh()
 	_update_move_preview()
+
+
+func _format_insight_candidates() -> String:
+	if insight_candidates.is_empty():
+		return intent.to_upper()
+	var idx := clampi(assumed_enemy_idx, 0, insight_candidates.size() - 1)
+	var m := MoveCatalog.get_move(insight_candidates[idx])
+	var short_nm := str(m.get("short", insight_candidates[idx].to_upper()))
+	return "INSIGHT [TAB %d/%d] ASSUME: %s ?" % [idx + 1, insight_candidates.size(), short_nm]
+
+
+func _preview_enemy_intent() -> String:
+	if insight_locked or insight_candidates.is_empty():
+		return intent
+	return insight_candidates[clampi(assumed_enemy_idx, 0, insight_candidates.size() - 1)]
+
+
+func _rebuild_active_moves() -> void:
+	active_moves.clear()
+	var p_sup := str(beat.units[0].get("support", "TWO_FEET"))
+	if p_sup in MoveCatalog.SUPPORT_GROUNDED:
+		active_moves = MoveCatalog.moves_for_category("GROUND", p_sup, run.unlocked_moves)
+		return
+	if category_idx == 0:
+		for m in run.hand:
+			active_moves.append(str(m))
+	else:
+		var cat_name: String = MoveCatalog.CATEGORIES[clampi(category_idx - 1, 0, MoveCatalog.CATEGORIES.size() - 1)]
+		active_moves = MoveCatalog.moves_for_category(cat_name, p_sup, run.unlocked_moves)
+	if active_moves.is_empty():
+		for m in run.hand:
+			active_moves.append(str(m))
+
+
+func _visible_move_page() -> Array[String]:
+	if active_moves.is_empty():
+		return []
+	var page_idx := selected_move / 6
+	var start_i := page_idx * 6
+	var out: Array[String] = []
+	for i in range(start_i, mini(start_i + 6, active_moves.size())):
+		out.append(active_moves[i])
+	return out
 
 
 func _hide_ghosts() -> void:
@@ -458,41 +530,55 @@ func _apply_ghost_frame(frame_idx: int) -> void:
 	var st: Array = snap.state_ticks
 	var post: Array = snap.postures
 	var rct: Array = snap.reactions
+	var sups: Array = snap.get("supports", ["TWO_FEET", "TWO_FEET"])
 	for i in 2:
 		var g = ghosts[i]
 		var fdir: Vector2 = _ghost_preview.p_facing if i == 0 else _ghost_preview.e_facing
 		g.visible = true
 		g.position = Vector3(pos[i].x, 0.0, pos[i].y)
 		g.rotation.y = atan2(-fdir.x, -fdir.y)
-		g.pose(str(mv[i]), str(post[i]), float(maxi(2, int(st[i]))), str(rct[i]))
+		g.pose(str(mv[i]), str(post[i]), float(maxi(2, int(st[i]))), str(rct[i]), -1.0, str(sups[i]))
 
 
 func _update_move_preview() -> void:
-	if phase != "DecisionWindow" or run.hand.is_empty():
+	if phase != "DecisionWindow" or active_moves.is_empty():
 		arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 		arena.set_ghost(Vector2.ZERO, false)
+		arena.clear_threat_preview()
 		_ghost_preview = {}
 		_hide_ghosts()
 		hud.set_matchup_badge("", "neutral", false)
+		hud.set_category_state(category_idx, "TWO_FEET", "ORTHODOX", 0, 1, false)
 		return
-	var idx := clampi(selected_move, 0, run.hand.size() - 1)
-	var move_name := str(run.hand[idx])
+	selected_move = clampi(selected_move, 0, active_moves.size() - 1)
+	var move_name := str(active_moves[selected_move])
 	var p0: Dictionary = beat.units[0]
 	var info: Dictionary = Beat.move_check_info(p0, move_name)
-	_ghost_preview = beat.simulate_ghost_preview(move_name, intent, 36)
+	var preview_enemy := _preview_enemy_intent()
+	_ghost_preview = beat.simulate_ghost_preview(move_name, preview_enemy, 36)
 	_ghost_play_t = 0.0
 	_ghost_pause_t = 0.0
+
+	var page_moves := _visible_move_page()
+	var page_idx := selected_move / 6
+	var page_total := maxi(1, int(ceil(float(active_moves.size()) / 6.0)))
+	var local_idx := selected_move % 6
+	hud.set_moves(page_moves, run.deck_mode, run.draw_pile.size(), run.discard_pile.size(), run.enemy_name(), beat.units)
+	hud.set_category_state(category_idx, str(p0.get("support", "TWO_FEET")), str(p0.get("stance", "ORTHODOX")), page_idx, page_total, true)
 
 	var c_pos: Array = _ghost_preview.contact_pos
 	arena.set_player_preview(c_pos[0], _ghost_preview.p_facing, move_name, true)
 	arena.set_ghost(Vector2.ZERO, false)
+	var arcs: Array = _ghost_preview.get("threat_arcs", [[], []])
+	arena.set_threat_preview(arcs[0], arcs[1], _ghost_preview.get("target_pt", Vector3.ZERO), str(_ghost_preview.kind), true)
 	_apply_ghost_frame(int(_ghost_preview.get("hold_idx", 0)))
-	hud.set_selected_move(idx, move_name, info, true)
+	hud.set_selected_move(local_idx, move_name, info, true)
 	hud.set_matchup_badge(str(_ghost_preview.label), str(_ghost_preview.kind), true)
 
 
 func refresh() -> void:
-	hud.set_moves(run.hand, run.deck_mode, run.draw_pile.size(), run.discard_pile.size(), run.enemy_name(), beat.units)
+	var vis_moves: Array = _visible_move_page() if not active_moves.is_empty() else run.hand
+	hud.set_moves(vis_moves, run.deck_mode, run.draw_pile.size(), run.discard_pile.size(), run.enemy_name(), beat.units)
 	hud.refresh(beat.units, run.fight, number, log_text, phase == "DecisionWindow", phase == "Replay")
 
 
@@ -591,12 +677,30 @@ func _input(event: InputEvent) -> void:
 			_step_replay(true)
 	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER] and phase == "DecisionWindow":
 		choose(selected_move)
-	elif event.keycode in [KEY_LEFT, KEY_A] and phase == "DecisionWindow":
-		selected_move = (selected_move + run.hand.size() - 1) % maxi(1, run.hand.size())
+	elif event.keycode == KEY_Q and phase == "DecisionWindow":
+		category_idx = (category_idx + 5) % 6
+		_rebuild_active_moves()
+		selected_move = 0
 		sfx.play("ui_click")
 		_update_move_preview()
-	elif event.keycode in [KEY_RIGHT, KEY_D] and phase == "DecisionWindow":
-		selected_move = (selected_move + 1) % maxi(1, run.hand.size())
+	elif event.keycode == KEY_E and phase == "DecisionWindow":
+		category_idx = (category_idx + 1) % 6
+		_rebuild_active_moves()
+		selected_move = 0
+		sfx.play("ui_click")
+		_update_move_preview()
+	elif event.keycode == KEY_TAB and phase == "DecisionWindow":
+		if not insight_locked and insight_candidates.size() > 1:
+			assumed_enemy_idx = (assumed_enemy_idx + 1) % insight_candidates.size()
+			sfx.play("ui_click")
+			hud.set_telegraph(intent, false, _format_insight_candidates())
+			_update_move_preview()
+	elif event.keycode in [KEY_LEFT, KEY_A] and phase == "DecisionWindow":
+		selected_move = (selected_move + active_moves.size() - 1) % maxi(1, active_moves.size())
+		sfx.play("ui_click")
+		_update_move_preview()
+	elif event.keycode in [KEY_RIGHT] and phase == "DecisionWindow":
+		selected_move = (selected_move + 1) % maxi(1, active_moves.size())
 		sfx.play("ui_click")
 		_update_move_preview()
 	elif event.keycode == KEY_N and phase == "Victory":
@@ -605,21 +709,26 @@ func _input(event: InputEvent) -> void:
 		if phase == "Upgrade":
 			upgrade(event.keycode - KEY_1)
 		elif event.keycode <= KEY_6 and phase == "DecisionWindow":
-			selected_move = event.keycode - KEY_1
-			choose(selected_move)
+			var page_offset: int = (selected_move / 6) * 6
+			var target_idx: int = page_offset + int(event.keycode - KEY_1)
+			if target_idx < active_moves.size():
+				selected_move = target_idx
+				choose(selected_move)
 
 
 func choose(index: int) -> void:
 	if phase != "DecisionWindow":
 		return
 	var picked_move := ""
-	if index >= 0 and index < run.hand.size():
+	if index >= 0 and index < active_moves.size():
+		picked_move = str(active_moves[index])
+	elif index >= 0 and index < run.hand.size():
 		picked_move = str(run.hand[index])
 	run.record_player_move(picked_move)
 
 	# Snapshot pre-clash HP/posture so DiceRoll never spoils the outcome before impact!
 	_pre_clash_units = beat.units.duplicate(true)
-	# Continuous YOMI-style actionable-frame resolution
+	# Continuous YOMI-style actionable-frame resolution (always resolves against TRUE enemy intent!)
 	pending_sim = beat.simulate_segment(picked_move, intent)
 	replay.begin_beat(beat.units)
 	replay.set_moves(pending_sim.moves[0], pending_sim.moves[1])
@@ -627,11 +736,13 @@ func choose(index: int) -> void:
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
+	arena.clear_threat_preview()
 	_ghost_preview = {}
 	_hide_ghosts()
 	hud.clear_stage_card()
 	hud.set_telegraph("")
-	hud.set_selected_move(selected_move, picked_move, {}, false)
+	hud.set_category_state(category_idx, "TWO_FEET", "ORTHODOX", 0, 1, false)
+	hud.set_selected_move(selected_move % 6, picked_move, {}, false)
 
 	# Basic fundamentals launch INSTANTLY (zero pre-move stall); high-risk heavy moves flash a brisk 2d6 check.
 	if Beat.is_risky_move(picked_move):
@@ -1058,6 +1169,11 @@ func describe() -> void:
 			extra += " [INTERRUPT]"
 		if bool(hit.get("wall_splat", false)):
 			extra += " [WALL SPLAT]"
+		if bool(hit.get("knockdown", false)):
+			extra += " [KNOCKDOWN]"
+		var h_zone := str(hit.get("zone", "")).to_upper()
+		if not h_zone.is_empty():
+			extra += " [%s]" % ("LIVER" if h_zone == "TORSO_LOWER" else h_zone)
 		lines.append("%s %s · %s · %s%s%s" % [
 			"P1" if hit.attacker == 0 else "P2", hit.move, hit.math, hit.tier, loss, extra])
 	var a: Dictionary = beat.units[0]

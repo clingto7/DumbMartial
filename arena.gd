@@ -23,6 +23,10 @@ var impact_rays: Array[MeshInstance3D] = []
 var impact_mat := StandardMaterial3D.new()
 var impact_timer := 0.0
 var impact_duration := 0.20
+var _threat_meshes: Array[ImmediateMesh] = []
+var _threat_nodes: Array[MeshInstance3D] = []
+var _target_ring: MeshInstance3D
+var _target_ring_mat := StandardMaterial3D.new()
 var _cam_punch := Vector3.ZERO
 var _cam_punch_vel := Vector3.ZERO
 var _cam_roll := 0.0
@@ -102,6 +106,7 @@ func _ready() -> void:
 	_setup_ghost_preview()
 	_setup_posture_rings()
 	_setup_impact_burst()
+	_setup_threat_preview()
 
 
 func _setup_ghost_preview() -> void:
@@ -226,6 +231,85 @@ func _setup_impact_burst() -> void:
 		impact_root.add_child(ray)
 		impact_rays.append(ray)
 	impact_root.visible = false
+
+
+func _setup_threat_preview() -> void:
+	_threat_meshes.clear()
+	_threat_nodes.clear()
+	var colors := [Color(0.24, 0.94, 0.90, 0.68), Color(1.0, 0.26, 0.22, 0.72)]
+	for i in 2:
+		var im := ImmediateMesh.new()
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = colors[i]
+		var mi := MeshInstance3D.new()
+		mi.mesh = im
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		add_child(mi)
+		_threat_meshes.append(im)
+		_threat_nodes.append(mi)
+
+	_target_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_target_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_target_ring_mat.albedo_color = Color(1.0, 0.85, 0.28, 0.92)
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.14
+	torus.outer_radius = 0.20
+	torus.rings = 20
+	torus.ring_segments = 6
+	torus.material = _target_ring_mat
+	_target_ring = MeshInstance3D.new()
+	_target_ring.mesh = torus
+	_target_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_target_ring.visible = false
+	add_child(_target_ring)
+
+
+func _build_ribbon(im: ImmediateMesh, node: MeshInstance3D, segs: Array) -> void:
+	im.clear_surfaces()
+	if segs.size() < 2:
+		node.visible = false
+		return
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for seg in segs:
+		if seg is Array and seg.size() >= 2:
+			im.surface_add_vertex(seg[1])
+			im.surface_add_vertex(seg[0])
+	im.surface_end()
+	node.visible = true
+
+
+func set_threat_preview(p_arc: Array, e_arc: Array, target_pt: Vector3, kind: String, active: bool) -> void:
+	if not active or _threat_meshes.size() < 2:
+		clear_threat_preview()
+		return
+	_build_ribbon(_threat_meshes[0], _threat_nodes[0], p_arc)
+	_build_ribbon(_threat_meshes[1], _threat_nodes[1], e_arc)
+	if _target_ring:
+		if target_pt.length_squared() > 0.001:
+			_target_ring.visible = true
+			_target_ring.position = target_pt
+			_target_ring.rotation.x = PI * 0.5
+			if kind == "win":
+				_target_ring_mat.albedo_color = Color(0.28, 0.96, 0.90, 0.92)
+			elif kind == "danger":
+				_target_ring_mat.albedo_color = Color(1.0, 0.26, 0.24, 0.92)
+			else:
+				_target_ring_mat.albedo_color = Color(1.0, 0.84, 0.28, 0.92)
+		else:
+			_target_ring.visible = false
+
+
+func clear_threat_preview() -> void:
+	for i in _threat_meshes.size():
+		_threat_meshes[i].clear_surfaces()
+		_threat_nodes[i].visible = false
+	if _target_ring:
+		_target_ring.visible = false
 
 
 func _apply_zone_shape(node: Node3D, mesh: MeshInstance3D, origin: Vector2, facing: Vector2, move_name: String, y_height: float) -> void:

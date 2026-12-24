@@ -2,6 +2,7 @@ extends RefCounted
 
 const Beat = preload("res://beat.gd")
 const EnemyAi = preload("res://enemy_ai.gd")
+const MoveCatalog = preload("res://move_catalog.gd")
 const Relics = preload("res://relics.gd")
 
 const UPGRADES := ["+1 Force · +1 Grit", "+1 Agility · +1 Insight", "+3 Low Sweep · +1 Insight"]
@@ -122,6 +123,16 @@ const DRAFT_POOL := [
 	{"move": Beat.ROUNDHOUSE, "slot": 1, "label": "Roundhouse Kick (High · +2F)"},
 	{"move": Beat.ELBOW, "slot": 0, "label": "Elbow Strike (Fast 16F)"},
 	{"move": Beat.FLURRY, "slot": 5, "label": "Flurry Combo (Insight · +1F)"},
+	{"move": "Boxing Lead Jab", "slot": 0, "label": "Boxing Lead Jab (Ultra-Fast 14F)"},
+	{"move": "Power Cross R", "slot": 0, "label": "Power Cross R (+3F · Crush)"},
+	{"move": "Uppercut L", "slot": 0, "label": "Uppercut L (Chin · Anti-Duck)"},
+	{"move": "Clinch Headbutt", "slot": 0, "label": "Clinch Headbutt (15F · +3F)"},
+	{"move": "Side Kick R", "slot": 1, "label": "Side Kick R (Long Reach · Push)"},
+	{"move": "Clinch Knee R", "slot": 1, "label": "Clinch Knee R (16F · Body +2F)"},
+	{"move": "Flying Knee R", "slot": 1, "label": "Flying Knee R (Leap · +3F)"},
+	{"move": "Spin Back Kick R", "slot": 1, "label": "Spin Back Kick R (Guard Break)"},
+	{"move": "Shoulder Roll", "slot": 2, "label": "Shoulder Roll (Slip + High Shell)"},
+	{"move": "Switch Pivot", "slot": 5, "label": "Switch Pivot (Angle Cut · Flip)"},
 ]
 
 var fight := 1
@@ -144,6 +155,7 @@ var player_bonus := 0
 var player_move_bonuses := {}
 var player_relics: Array[String] = []
 var slots: Array[String] = []
+var unlocked_moves: Array[String] = []
 var deck: Array[String] = []
 var draw_pile: Array[String] = []
 var discard_pile: Array[String] = []
@@ -176,6 +188,7 @@ func reset_loadout() -> void:
 	slots.clear()
 	for m in Beat.MOVES:
 		slots.append(m)
+	unlocked_moves = MoveCatalog.base_moves()
 	deck.clear()
 	if deck_mode:
 		deck = [Beat.JAB, Beat.SWEEP, Beat.GUARD, Beat.STEP, Beat.CROSS, Beat.HOOK, Beat.SLIDE, Beat.ROLL]
@@ -320,6 +333,29 @@ func record_player_move(move_name: String) -> void:
 		move_history.append(move_name)
 
 
+func telegraph_candidates(number: int, true_intent: String) -> Array[String]:
+	var cands: Array[String] = [true_intent]
+	var profile: Dictionary = current_profile()
+	var pattern: Array = profile.get("pattern", [])
+	for offset in [1, 2, 3, 4]:
+		if cands.size() >= 3:
+			break
+		if not pattern.is_empty():
+			var m := str(pattern[(number + offset) % pattern.size()])
+			if not (m in cands):
+				cands.append(m)
+	for fallback in [Beat.JAB, Beat.SWEEP, Beat.GUARD, "Wide Hook"]:
+		if cands.size() >= 3:
+			break
+		if not (fallback in cands):
+			cands.append(fallback)
+	var rot := (number + initial_seed) % cands.size()
+	var rotated: Array[String] = []
+	for i in cands.size():
+		rotated.append(cands[(i + rot) % cands.size()])
+	return rotated
+
+
 func telegraph(number: int) -> String:
 	return EnemyAi.pick_telegraph(current_profile(), number, beat, move_history, ai_rng)
 
@@ -382,6 +418,8 @@ func pick(index: int) -> bool:
 		else:
 			slots[slot_idx] = move_name
 			deck.append(move_name)
+			if not (move_name in unlocked_moves):
+				unlocked_moves.append(move_name)
 			upgrade = "Drafted %s" % move_name
 	elif index < 8:
 		var r_idx := index - 6

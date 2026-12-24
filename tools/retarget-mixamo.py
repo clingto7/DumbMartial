@@ -257,6 +257,7 @@ def mirror_existing_action(target_arm, src_act_name, dst_act_name, frame_step=2)
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=RIG_PATH)
+    orig_fps = bpy.context.scene.render.fps
     target_arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     if not target_arm.animation_data:
         target_arm.animation_data_create()
@@ -304,6 +305,7 @@ def main():
         strip = tr.strips.new(name, 0, act)
         strip.name = name
 
+    bpy.context.scene.render.fps = orig_fps
     bpy.ops.outliner.orphans_purge(do_recursive=True)
     bpy.ops.export_scene.gltf(
         filepath=OUT_PATH,
@@ -312,7 +314,7 @@ def main():
         export_animations=True,
         export_animation_mode="NLA_TRACKS",
         export_nla_strips_merged_animation_name="",
-        export_optimize_animation_size=True,
+        export_optimize_animation_size=False,
     )
 
     with open(OUT_PATH, "rb") as f:
