@@ -1,11 +1,12 @@
 extends Node3D
 
 const Beat = preload("res://beat.gd")
+const MoveCatalog = preload("res://move_catalog.gd")
 const RIG_SCENE := preload("res://assets/characters/fighter_rig.glb")
 
 const CLIP_MAP := {
 	Beat.JAB: {"clip": "Punch_Jab", "windup": 0.11, "contact": 0.24, "end": 0.833, "contact_tick": 18.0, "trail": "hand_l", "high": true},
-	Beat.SWEEP: {"clip": "Low_Sweep", "windup": 0.42, "contact": 0.75, "end": 1.250, "contact_tick": 26.0, "trail": "foot_r", "high": false},
+	Beat.SWEEP: {"clip": "Low_Sweep", "windup": 0.0, "contact": 0.46, "end": 1.000, "contact_tick": 26.0, "trail": "foot_r", "high": false},
 	Beat.GUARD: {"clip": "Idle_Shield", "windup": 0.18, "contact": 0.90, "end": 2.200, "contact_tick": 20.0},
 	Beat.HASTY: {"clip": "Idle_Shield", "windup": 0.04, "contact": 0.45, "end": 1.350, "contact_tick": 20.0},
 	Beat.STEP: {"clip": "Jog_Fwd", "windup": 0.18, "contact": 0.46, "end": 0.917, "contact_tick": 14.0},
@@ -239,8 +240,27 @@ func get_bone_world_pos(bone_name: String, fallback_y: float = 1.0) -> Vector3:
 	return global_position + Vector3(0.0, fallback_y, 0.0)
 
 
+func _clip_cfg(move_name: String) -> Dictionary:
+	if move_name in CLIP_MAP:
+		return CLIP_MAP[move_name]
+	var m := MoveCatalog.get_move(move_name)
+	if not m.is_empty():
+		var limb := str(m.get("limb", ""))
+		var trail := "hand_l" if limb in ["hand_l", "elbow_l"] else ("hand_r" if limb in ["hand_r", "elbow_r"] else ("foot_r" if limb != "" else ""))
+		return {
+			"clip": str(m.get("clip", "Idle")),
+			"windup": float(m.get("windup", 0.12)),
+			"contact": float(m.get("contact", 0.35)),
+			"end": float(m.get("end", 0.90)),
+			"contact_tick": float(m.get("active_start", 18)),
+			"trail": trail,
+			"high": str(m.get("zone", "HIGH")) == "HIGH",
+		}
+	return {}
+
+
 func get_strike_contact_point(move_name: String, defender_fighter, high_hit: bool) -> Vector3:
-	var cfg: Dictionary = CLIP_MAP.get(move_name, {})
+	var cfg: Dictionary = _clip_cfg(move_name)
 	var atk_bone: String = str(cfg.get("trail", "hand_r"))
 	var def_bone: String = "spine_03" if high_hit else ("calf_r" if move_name in [Beat.SWEEP, Beat.SLIDE] else "pelvis")
 	var atk_pt := get_bone_world_pos(atk_bone, 1.25 if high_hit else 0.75)
@@ -249,7 +269,7 @@ func get_strike_contact_point(move_name: String, defender_fighter, high_hit: boo
 
 
 func get_active_trail_segment(move_name: String) -> Array:
-	var cfg: Dictionary = CLIP_MAP.get(move_name, {})
+	var cfg: Dictionary = _clip_cfg(move_name)
 	var tip_bone: String = str(cfg.get("trail", ""))
 	if tip_bone == "" or not skeleton:
 		return []
@@ -574,9 +594,28 @@ func _seek_clip(clip: String, time_sec: float) -> void:
 	anim_player.advance(0.0)
 
 
-func pose(move: String, posture: String, tick: float, reaction: String, effective_c_tick: float = -1.0) -> void:
-	if rig_root:
-		rig_root.position = visual_offset
+func apply_support_visual(support: String, move_name: String = "") -> void:
+	if not rig_root:
+		return
+	var m := MoveCatalog.get_move(move_name)
+	var mod: Dictionary = m.get("posture_mod", {})
+	var drop_y := float(mod.get("drop_y", 0.0))
+	var b_shift: Vector3 = mod.get("body_shift", Vector3.ZERO)
+	var h_shift: Vector3 = mod.get("head_shift", Vector3.ZERO)
+	if support in MoveCatalog.SUPPORT_GROUNDED or bool(mod.get("grounded", false)):
+		rig_root.position = visual_offset + Vector3(0.0, 0.16, 0.0)
+		rig_root.rotation.x = -1.32
+		rig_root.rotation.z = 0.0
+	else:
+		if support == "CROUCHED" and drop_y < 0.25:
+			drop_y = 0.28
+		rig_root.position = visual_offset + Vector3(b_shift.x * 0.5, -drop_y * 0.45, b_shift.z * 0.5)
+		rig_root.rotation.x = clampf(h_shift.z * 0.85, -0.35, 0.42)
+		rig_root.rotation.z = clampf(-h_shift.x * 0.95, -0.45, 0.45)
+
+
+func pose(move: String, posture: String, tick: float, reaction: String, effective_c_tick: float = -1.0, support: String = "TWO_FEET") -> void:
+	apply_support_visual(support, move if reaction == "" else "")
 	_hide_trails()
 	if not anim_player:
 		return
@@ -585,12 +624,12 @@ func pose(move: String, posture: String, tick: float, reaction: String, effectiv
 		last_reaction = reaction
 		impact_tick = tick
 
+	var cfg: Dictionary = _clip_cfg(move)
 	var is_window := tick <= 1.0
 	if is_window:
-		if move != "" and move in CLIP_MAP:
-			var cfg: Dictionary = CLIP_MAP[move]
-			var windup_t: float = lerpf(0.0, cfg.windup, smoothstep(0.0, 0.72, tick))
-			_seek_clip(cfg.clip, windup_t)
+		if not cfg.is_empty():
+			var windup_t: float = lerpf(0.0, float(cfg.windup), smoothstep(0.0, 0.72, tick))
+			_seek_clip(str(cfg.clip), windup_t)
 		else:
 			match posture:
 				"Forward":
@@ -608,25 +647,25 @@ func pose(move: String, posture: String, tick: float, reaction: String, effectiv
 		_seek_clip(rcfg.clip, lerpf(rcfg.start, rcfg.end, r_frac))
 		return
 
-	if move in CLIP_MAP:
-		var cfg: Dictionary = CLIP_MAP[move]
+	if not cfg.is_empty():
 		var c_tick: float = effective_c_tick if effective_c_tick > 1.0 else float(cfg.contact_tick)
 		var anim_t := 0.0
 		if move == Beat.HASTY and tick < 10.0:
 			_seek_clip("Idle", tick * 0.03)
 			return
-		var is_strike := move in Beat.STRIKES
+		var is_strike := MoveCatalog.is_strike(move) or (move in Beat.STRIKES)
+		var total_f := float(MoveCatalog.get_move(move).get("total", 45))
 		if tick <= c_tick:
 			var frac := clampf((tick - 1.0) / maxf(c_tick - 1.0, 1.0), 0.0, 1.0)
 			if is_strike:
-				frac = pow(frac, 2.3)
-			anim_t = lerpf(cfg.windup, cfg.contact, frac)
+				frac = pow(frac, 2.2)
+			anim_t = lerpf(float(cfg.windup), float(cfg.contact), frac)
 		else:
-			var frac := clampf((tick - c_tick) / maxf(45.0 - c_tick, 1.0), 0.0, 1.0)
+			var frac := clampf((tick - c_tick) / maxf(total_f - c_tick, 1.0), 0.0, 1.0)
 			if is_strike:
 				frac = 1.0 - pow(1.0 - frac, 3.0)
-			anim_t = lerpf(cfg.contact, cfg.end, frac)
-		_seek_clip(cfg.clip, anim_t)
+			anim_t = lerpf(float(cfg.contact), float(cfg.end), frac)
+		_seek_clip(str(cfg.clip), anim_t)
 
 		var trail_bone: String = str(cfg.get("trail", ""))
 		if tick > 1.0 and reaction == "" and trail_bone != "" and trail_bone in _trail_bars:

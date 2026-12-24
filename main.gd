@@ -2,6 +2,7 @@ extends Node3D
 ## DumbMartial v3 loop: Freeze-Frame -> Animated 2d6 Dice Roll -> Result-Bound Clash Choreography.
 
 const Beat = preload("res://beat.gd")
+const MoveCatalog = preload("res://move_catalog.gd")
 const Replay = preload("res://replay.gd")
 const Run = preload("res://run.gd")
 
@@ -858,6 +859,7 @@ func _physics_process(delta: float) -> void:
 	var positions: Array = snap.pos
 	var moves: Array = snap.get("moves", pending_sim.moves)
 	var postures: Array = snap.postures
+	var supports: Array = snap.get("supports", ["TWO_FEET", "TWO_FEET"])
 	var state_ticks: Array = snap.get("state_ticks", [t_val, t_val])
 	var snap_reactions: Array = snap.get("reactions", reactions)
 	var kb_speeds: Array = snap.get("kb_speed", [0.0, 0.0])
@@ -869,24 +871,14 @@ func _physics_process(delta: float) -> void:
 		float(beat.effective_tick(1, str(moves[1]))),
 	]
 
+	# Honest 1:1 anatomical spacing (Motion Warping removed per ADR-0012!)
 	for i in 2:
 		if not str(snap_reactions[i]).is_empty() and reactions[i] == "":
 			reactions[i] = str(snap_reactions[i])
 		var p_vec := Vector3(positions[i].x, 0.0, positions[i].y)
 		var f_tick := float(maxi(2, int(state_ticks[i])))
-		# Smooth Motion Warp synced to real per-fighter state_tick & effective_tick
-		var mv_warp: String = str(moves[i])
-		if mv_warp in Beat.STRIKES and pending_sim.contacts.size() > 0 and reactions[i] == "":
-			var other := Vector3(positions[1 - i].x, 0.0, positions[1 - i].y)
-			var dist := p_vec.distance_to(other)
-			var c_tick: float = eff_ticks[i] if eff_ticks[i] > 1.0 else 20.0
-			if dist > 1.24 and dist < 2.15 and f_tick <= c_tick + 14.0:
-				var w_in := smoothstep(2.0, c_tick, f_tick)
-				var w_out := 1.0 - smoothstep(c_tick + 5.0, c_tick + 14.0, f_tick)
-				var pull := w_in * w_out * minf(dist - 1.20, 0.34)
-				p_vec += (other - p_vec).normalized() * pull
 		fighters[i].position = p_vec
-		fighters[i].pose(str(moves[i]), str(postures[i]), f_tick, reactions[i], eff_ticks[i])
+		fighters[i].pose(str(moves[i]), str(postures[i]), f_tick, reactions[i], eff_ticks[i], str(supports[i]))
 
 	var frame_hit_events := []
 	var all_hits: Array = pending_sim.contacts
@@ -908,8 +900,10 @@ func _physics_process(delta: float) -> void:
 
 		var atk_pos: Vector3 = fighters[hit.attacker].position
 		var def_pos: Vector3 = fighters[1 - hit.attacker].position
-		var high_hit: bool = bool(Beat.STRIKES[hit.move].get("high", false))
-		var contact_pt: Vector3 = fighters[hit.attacker].get_strike_contact_point(hit.move, fighters[1 - hit.attacker], high_hit)
+		var m_cfg := MoveCatalog.get_move(str(hit.move))
+		var high_hit: bool = str(m_cfg.get("zone", "HIGH")) == "HIGH"
+		var solved_pt: Vector3 = hit.get("contact_pt", Vector3.ZERO)
+		var contact_pt: Vector3 = solved_pt if solved_pt.length_squared() > 0.001 else fighters[hit.attacker].get_strike_contact_point(hit.move, fighters[1 - hit.attacker], high_hit)
 		arena.trigger_impact(contact_pt, hit.tier)
 
 		var push_dir := (def_pos - atk_pos)
@@ -965,7 +959,7 @@ func _physics_process(delta: float) -> void:
 		if arena.camera and DisplayServer.get_name() != "headless":
 			screen_pt = arena.camera.unproject_position(contact_pt)
 		hud.show_hitstop_dice(hit, screen_pt)
-		fighters[target].pose(str(moves[target]), str(postures[target]), float(maxi(2, int(state_ticks[target]))), reactions[target], eff_ticks[target])
+		fighters[target].pose(str(moves[target]), str(postures[target]), float(maxi(2, int(state_ticks[target]))), reactions[target], eff_ticks[target], str(supports[target]))
 		frame_hit_events.append({
 			"contact_pt": contact_pt,
 			"tier": hit.tier,
@@ -1000,12 +994,12 @@ func _physics_process(delta: float) -> void:
 		var mv: String = str(moves[i])
 		var f_tick := float(maxi(2, int(state_ticks[i])))
 		# 3D curved strike arc ribbon along real limb trajectory during active swing window
-		if mv in Beat.STRIKES and reactions[i] == "":
+		if MoveCatalog.is_strike(mv) and reactions[i] == "":
 			var c_tick: float = eff_ticks[i] if eff_ticks[i] > 1.0 else 20.0
 			if f_tick >= c_tick - 6.0 and f_tick <= c_tick + 3.0:
 				var seg: Array = fighters[i].get_active_trail_segment(mv)
 				if seg.size() == 2:
-					var is_high: bool = bool(Beat.STRIKES[mv].get("high", false))
+					var is_high: bool = str(MoveCatalog.get_move(mv).get("zone", "HIGH")) == "HIGH"
 					var c_lvl := int(beat.units[i].get("combo_count", 0))
 					var arc_col := (Color(0.28, 0.94, 1.0) if i == 0 else Color(1.0, 0.34, 0.26)) if is_high else Color(1.0, 0.78, 0.22)
 					if i == 0 and c_lvl >= 3:
@@ -1018,7 +1012,7 @@ func _physics_process(delta: float) -> void:
 			var slide_dir := Vector3(beat.units[i].knockback_vel.x, 0.0, beat.units[i].knockback_vel.y)
 			vfx.skid_dust(fighters[i].position, slide_dir)
 		if mv in [Beat.STEP, "Left", "Right", Beat.ROLL, Beat.SLIDE, Beat.RUSH, Beat.SWEEP]:
-			if int(f_tick) == 4 or int(f_tick) == int(fighters[i].CLIP_MAP[mv].contact_tick):
+			if int(f_tick) == 4 or int(f_tick) == int(fighters[i]._clip_cfg(mv).get("contact_tick", 16)):
 				vfx.dust(fighters[i].position)
 	if choreo_tick == trace.size() and pending_sim.contacts.is_empty():
 		describe()

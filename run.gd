@@ -231,7 +231,7 @@ func apply_stance_gated_hand() -> void:
 	if posture == "Off-Balance":
 		hand[2] = Beat.ROLL
 		hand[5] = Beat.GUARD
-	elif dist < 1.38:
+	elif dist < 1.08:
 		hand[0] = Beat.ELBOW
 		hand[1] = Beat.HOOK
 		hand[5] = Beat.FLURRY

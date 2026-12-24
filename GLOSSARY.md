@@ -83,3 +83,19 @@ _Avoid_: Stamina bar, mana, block HP
 **Custom Move（自创招式）**:
 A user-authored martial-arts Move defined with keyframed poses and combat properties (height, reach, timing, Structure impact), intended to plug cleanly into the same Exchange and Check loop as built-in Moves.
 _Avoid_: Mod script, cosmetic skin
+
+**Bone-Capsule Collision（骨骼胶囊碰撞）**:
+Deterministic 3D segment-to-segment intersection between offline-baked limb hitboxes, anatomical hurtbox zones (head, upper torso, liver/lower torso, arms, legs), and active forearm/shin guard shields.
+_Avoid_: Bounding box, ragdoll collision, magnetism
+
+**Support State（支撑态）**:
+The Fighter's physical contact with the dojo floor (`TWO_FEET`, `SINGLE_LEG_L/R`, `CROUCHED`, `GROUNDED_BACK/FACE`) that gates which strikes, evasions, guards, or ground recoveries are physically legal.
+_Avoid_: Stun flag, status buff
+
+**Insight Read（洞察读招）**:
+The neutral-stance mental read governed by `Insight`: low Insight reveals 2–3 plausible enemy candidate Moves (allowing "Assume Enemy Does X" Ghost previews), while a successful Insight Read locks onto the opponent's exact intent.
+_Avoid_: Omniscient telegraph, hidden RNG
+
+**Threat Arc（威胁轨迹弧）**:
+A 3D visual trajectory ribbon rendered during the Decision Window showing the predicted limb path of an incoming strike and either its anatomical impact target or geometric evasion clearance.
+_Avoid_: Ground rectangle, danger cone

@@ -2,6 +2,8 @@ extends RefCounted
 ## Single-truth deterministic Beat simulation with Pip HP, 4 attributes, and Disco-Elysium 2d6 execution Checks.
 
 const Relics = preload("res://relics.gd")
+const CapsuleSolver = preload("res://capsule_solver.gd")
+const MoveCatalog = preload("res://move_catalog.gd")
 
 const JAB = "Straight Jab"
 const SWEEP = "Low Sweep"
@@ -124,7 +126,11 @@ func _init(seed_value: int = 1) -> void:
 			"poise_used": false,
 			"posture": "Stable",
 			"stance": "ORTHODOX",
-			"pos": Vector2(-0.86 if i == 0 else 0.86, 0),
+			"support": "TWO_FEET",
+			"guard_zone": "OPEN",
+			"last_hit_zone": "",
+			"last_clearance_m": 0.0,
+			"pos": Vector2(-0.62 if i == 0 else 0.62, 0),
 			"knockback_vel": Vector2.ZERO,
 			"kb_offset": Vector2.ZERO,
 			"wall_splatted": false,
@@ -149,11 +155,25 @@ func _init(seed_value: int = 1) -> void:
 
 
 static func is_risky_move(move_name: String) -> bool:
+	var m := MoveCatalog.get_move(move_name)
+	if not m.is_empty():
+		return bool(m.get("risky", false))
 	return move_name in RISKY_MOVES
 
 
 static func move_frame_data(move_name: String) -> Dictionary:
-	return MOVE_FRAMES.get(move_name, {"active": 18, "iasa": 26, "total": 34})
+	var m := MoveCatalog.get_move(move_name)
+	if not m.is_empty():
+		var a_start := int(m.get("active_start", 18))
+		var a_end := int(m.get("active_end", a_start))
+		return {
+			"active": a_start if a_start > 0 else 16,
+			"active_start": a_start,
+			"active_end": a_end,
+			"iasa": int(m.get("iasa", 26)),
+			"total": int(m.get("total", 34)),
+		}
+	return MOVE_FRAMES.get(move_name, {"active": 18, "active_start": 18, "active_end": 20, "iasa": 26, "total": 34})
 
 
 static func pass_chance_pct(dc: int, mod: int) -> int:
@@ -166,7 +186,8 @@ static func pass_chance_pct(dc: int, mod: int) -> int:
 
 
 static func move_check_info(unit: Dictionary, move_name: String) -> Dictionary:
-	var cfg: Dictionary = MOVE_CHECKS.get(move_name, {"stat": "force", "dc": 6})
+	var m := MoveCatalog.get_move(move_name)
+	var cfg: Dictionary = {"stat": str(m.get("stat", "force")), "dc": int(m.get("dc", 6))} if not m.is_empty() else MOVE_CHECKS.get(move_name, {"stat": "force", "dc": 6})
 	var stat_name: String = str(cfg.stat)
 	var stat_val: int = int(unit.get(stat_name, 2))
 	var bonuses: Dictionary = unit.get("move_bonuses", {})
@@ -188,6 +209,10 @@ static func move_check_info(unit: Dictionary, move_name: String) -> Dictionary:
 func reset_continuous_state() -> void:
 	for i in 2:
 		var u: Dictionary = units[i]
+		# Honest sparring pocket spacing (1.24m) so real 3D bone capsules connect without fake magnetism!
+		u.pos = Vector2(-0.62 if i == 0 else 0.62, 0.0)
+		u.start = u.pos
+		u.facing = Vector2.RIGHT if i == 0 else Vector2.LEFT
 		u.state = "READY"
 		u.state_tick = 0
 		u.move_total = 0
@@ -197,6 +222,11 @@ func reset_continuous_state() -> void:
 		u.move_resolved = false
 		u.anim_reaction = ""
 		u.combo_count = 0
+		u.support = "TWO_FEET"
+		u.stance = "ORTHODOX"
+		u.guard_zone = "OPEN"
+		u.last_hit_zone = ""
+		u.last_clearance_m = 0.0
 		u.knockback_vel = Vector2.ZERO
 		u.kb_offset = Vector2.ZERO
 		u.wall_splatted = false
@@ -206,6 +236,7 @@ func _assign_unit_move(i: int, move_name: String, force_pass: bool = false) -> D
 	var u: Dictionary = units[i]
 	var opp: Dictionary = units[1 - i]
 	u.move = move_name if not move_name.is_empty() else HASTY
+	var m := MoveCatalog.get_move(u.move)
 	u.before = u.posture
 	u.start = u.pos
 	u.kb_offset = Vector2.ZERO
@@ -221,22 +252,23 @@ func _assign_unit_move(i: int, move_name: String, force_pass: bool = false) -> D
 	u.hit_cancel_at = -1
 	u.move_resolved = false
 	u.anim_reaction = ""
+	u.guard_zone = str(m.get("guard_zone", "HIGH_SHELL" if u.move in [GUARD, HASTY] else "OPEN"))
 	resolved[i] = false
-	match u.move:
-		HASTY:
-			u.posture = "Forward" if u.before == "Stable" else "Off-Balance"
-			u.stance = "OFF-BALANCE"
-		GUARD, "Left", "Right", ROLL:
-			u.posture = "Stable"
+	var is_strike_mv: bool = MoveCatalog.is_strike(str(u.move)) or (str(u.move) in STRIKES)
+	if u.move == HASTY:
+		u.posture = "Forward" if u.before == "Stable" else "Off-Balance"
+		u.stance = "OFF-BALANCE"
+	elif not is_strike_mv:
+		u.posture = "Stable"
+		if str(m.get("end_stance", "KEEP")) == "ORTHODOX":
 			u.stance = "ORTHODOX"
-		SWEEP, SLIDE:
-			u.posture = "Forward"
-			u.stance = "CROUCH"
-		CROSS, HOOK, ROUNDHOUSE:
-			u.posture = "Forward"
+	else:
+		u.posture = "Forward"
+		var end_st := str(m.get("end_stance", "KEEP"))
+		if end_st == "FLIP":
 			u.stance = "SOUTHPAW" if str(u.get("stance", "ORTHODOX")) == "ORTHODOX" else "ORTHODOX"
-		_:
-			u.posture = "Forward"
+		elif end_st in ["ORTHODOX", "SOUTHPAW"]:
+			u.stance = end_st
 	if force_pass:
 		var pass_res := {"move": u.move, "dice": [4, 3], "sum": 7, "tier": "PASS", "clash_mod": 0, "mod": 0, "dc": 6, "total": 7, "pct": 100, "stat": "force"}
 		last_exec[i] = pass_res
@@ -246,17 +278,20 @@ func _assign_unit_move(i: int, move_name: String, force_pass: bool = false) -> D
 	if not is_risky_move(u.move) and str(exec.tier) == "FUMBLE":
 		exec.tier = "PASS"
 		exec.clash_mod = 0
-		u.posture = "Forward" if u.move in STRIKES else "Stable"
+		u.posture = "Forward" if is_strike_mv else "Stable"
 		last_exec[i] = exec
 	return exec
 
 
-func _advance_continuous_unit(i: int, opp_start_dist: float) -> void:
+func _advance_continuous_unit(i: int, _opp_start_dist: float) -> void:
 	var u: Dictionary = units[i]
 	if str(u.get("state", "READY")) == "KO":
 		u.state_tick = int(u.get("state_tick", 0)) + 1
+		u.support = "GROUNDED_BACK"
+		u.guard_zone = "OPEN"
 	elif str(u.get("state", "READY")) == "HITSTUN":
 		u.state_tick = int(u.get("state_tick", 0)) + 1
+		u.guard_zone = "OPEN"
 		u.hitstun = maxi(0, int(u.get("hitstun", 0)) - 1)
 		if int(u.hitstun) <= 0:
 			u.state = "READY"
@@ -265,28 +300,42 @@ func _advance_continuous_unit(i: int, opp_start_dist: float) -> void:
 	elif str(u.get("state", "READY")) == "ACTION":
 		u.state_tick = int(u.get("state_tick", 0)) + 1
 		var st := int(u.state_tick)
-		var delta := Vector2.ZERO
+		var m := MoveCatalog.get_move(str(u.move))
 		var exec_tier: String = str(last_exec[i].get("tier", "PASS")) if last_exec[i] is Dictionary else "PASS"
 		var move_scale := 0.35 if exec_tier == "FUMBLE" else 1.0
-		if u.move in ["Left", "Right"]:
-			delta.y = (-0.95 if u.move == "Left" else 0.95) * move_scale
-		elif u.move == ROLL:
-			var roll_dir := -1.0 if u.start.y >= 0.0 else 1.0
-			delta.y = roll_dir * 1.15 * move_scale
-		elif u.move == STEP:
-			delta = u.facing * clampf((opp_start_dist - 1.2) * 0.5, 0, 1.5) * move_scale
-		elif u.move in [RUSH, SLIDE]:
-			delta = u.facing * clampf((opp_start_dist - 1.15) * 0.72, 0.25, 1.35) * move_scale
-		elif u.move in STRIKES and opp_start_dist > 1.12:
-			var opp_stunned := str(units[1 - i].get("state", "READY")) == "HITSTUN"
-			var max_lunge := 0.95 if opp_stunned else 0.45
-			delta = u.facing * clampf((opp_start_dist - 1.05) * 0.55, 0.0, max_lunge) * move_scale
+
+		# 4-axis support transitions during active phase vs recovery
+		var mid_sup := str(m.get("mid_support", "TWO_FEET"))
+		var end_sup := str(m.get("end_support", "TWO_FEET"))
+		if st >= 4 and st <= int(u.get("move_iasa", 22)):
+			u.support = mid_sup
+			u.guard_zone = str(m.get("guard_zone", "OPEN"))
+		else:
+			u.guard_zone = "OPEN"
+
+		# Honest physical footwork displacement from MoveCatalog (ZERO fake magnetism!)
+		var step_arr: Array = m.get("step", [0.0, 0.0])
+		var fwd_m := float(step_arr[0]) * move_scale
+		var side_m := float(step_arr[1]) * move_scale
+		if u.move == ROLL and is_zero_approx(side_m):
+			side_m = (-0.95 if u.start.y >= 0.0 else 0.95) * move_scale
+		var perp := Vector2(-float(u.facing.y), float(u.facing.x))
+		var delta: Vector2 = u.facing * fwd_m + perp * side_m
 		var prev_t := smoothstep(0.0, 14.0, float(maxi(0, st - 1)))
 		var cur_t := smoothstep(0.0, 14.0, float(st))
 		u.pos = (u.pos + delta * (cur_t - prev_t)).clamp(-LIMIT, LIMIT)
 		if st >= int(u.get("move_total", 34)):
 			u.state = "READY"
+			u.support = end_sup
+			u.guard_zone = "OPEN"
 			u.move_resolved = true
+
+	# Pushbox separation so fighters never walk straight through each other's torsos
+	var other: Dictionary = units[1 - i]
+	var sep_v: Vector2 = u.pos - other.pos
+	var sep_d := sep_v.length()
+	if sep_d > 0.0001 and sep_d < 0.56:
+		u.pos = (u.pos + (sep_v / sep_d) * ((0.56 - sep_d) * 0.5)).clamp(-LIMIT, LIMIT)
 
 	# Integrate real knockback velocity regardless of state
 	var kb_vel: Vector2 = u.get("knockback_vel", Vector2.ZERO)
@@ -299,42 +348,151 @@ func _advance_continuous_unit(i: int, opp_start_dist: float) -> void:
 			u.wall_splatted = true
 			u.hp = maxi(0, int(u.hp) - 1)
 			u.posture = "Off-Balance"
+			u.support = "GROUNDED_BACK"
 			var bounce := -kb_vel.normalized()
 			next_pos = (next_pos + bounce * 0.42).clamp(-LIMIT, LIMIT)
 			kb_vel = bounce * 0.11
 			if not contacts.is_empty():
 				contacts[-1]["wall_splat"] = true
+				contacts[-1]["knockdown"] = true
 		u.pos = next_pos
 		u.knockback_vel = kb_vel
 
 
-func _continuous_active(i: int) -> bool:
+func _unit_posture_mod(u: Dictionary) -> Dictionary:
+	var m := MoveCatalog.get_move(str(u.move))
+	var mod: Dictionary = m.get("posture_mod", {}).duplicate(true)
+	var sup := str(u.get("support", "TWO_FEET"))
+	if sup in MoveCatalog.SUPPORT_GROUNDED:
+		mod["grounded"] = true
+	elif sup == "CROUCHED" and float(mod.get("drop_y", 0.0)) < 0.35:
+		mod["drop_y"] = 0.42
+	return mod
+
+
+func _continuous_in_active_window(i: int) -> bool:
 	var u: Dictionary = units[i]
 	if str(u.get("state", "READY")) != "ACTION" or bool(u.get("move_resolved", false)):
 		return false
 	var move: String = str(u.move)
+	if not MoveCatalog.is_strike(move):
+		return false
 	var exec_tier: String = str(last_exec[i].get("tier", "PASS")) if last_exec[i] is Dictionary else "PASS"
 	if exec_tier == "FUMBLE":
 		return false
-	return move in STRIKES and int(u.state_tick) == effective_tick(i, move)
+	var fdata := move_frame_data(move)
+	var pen := 4 if str(u.get("before", u.get("posture", "Stable"))) == "Off-Balance" else 0
+	var a_start := int(fdata.active_start) + pen
+	var a_end := int(fdata.active_end) + pen
+	var st := int(u.state_tick)
+	return st >= a_start and st <= a_end
 
 
-func _continuous_can_hit(i: int) -> bool:
-	if not _continuous_active(i):
-		return false
+func _evaluate_continuous_contact(i: int) -> Dictionary:
+	if not _continuous_in_active_window(i):
+		return {"hit": false, "clearance_m": 99.0, "atk_seg": []}
 	var a: Dictionary = units[i]
 	var d: Dictionary = units[1 - i]
-	var d_exec: String = str(last_exec[1 - i].get("tier", "PASS")) if last_exec[1 - i] is Dictionary else "PASS"
-	if str(d.get("state", "READY")) == "ACTION":
-		if d.move == ROLL and d_exec != "FUMBLE":
-			return false
-		var shape_check: Dictionary = STRIKES[a.move]
-		if shape_check.get("high", false) and d.move == SLIDE and d_exec != "FUMBLE":
-			return false
-	var shape: Dictionary = STRIKES[a.move]
-	var gap: Vector2 = d.pos - a.pos
-	var distance := gap.dot(a.facing)
-	return distance >= 0 and distance <= shape.reach and absf(gap.cross(a.facing)) <= shape.width
+	var am := MoveCatalog.get_move(str(a.move))
+	var dm := MoveCatalog.get_move(str(d.move))
+	var atk_clip := str(am.get("clip", "Punch_Jab"))
+	var atk_limb := str(am.get("limb", "hand_l"))
+	var atk_u := MoveCatalog.anim_u_for_tick(str(a.move), float(a.state_tick), float(effective_tick(i, str(a.move))))
+	var def_clip := str(dm.get("clip", "Idle")) if str(d.get("state", "READY")) == "ACTION" else "Idle"
+	var def_u := MoveCatalog.anim_u_for_tick(str(d.move), float(d.state_tick), float(effective_tick(1 - i, str(d.move)))) if str(d.get("state", "READY")) == "ACTION" else 0.1
+	var atk_mod := _unit_posture_mod(a)
+	var def_mod := _unit_posture_mod(d)
+	var def_guard := str(d.get("guard_zone", "OPEN"))
+	var def_sup := str(d.get("support", "TWO_FEET"))
+	return CapsuleSolver.evaluate_strike(
+		atk_clip, atk_u, atk_limb, a.pos, a.facing, atk_mod,
+		def_clip, def_u, d.pos, d.facing, def_mod,
+		def_guard, def_sup
+	)
+
+
+func _check_capsule(i: int, contact: Dictionary) -> Dictionary:
+	var a: Dictionary = units[i]
+	var d: Dictionary = units[1 - i]
+	var am := MoveCatalog.get_move(str(a.move))
+	var blocked: bool = bool(contact.get("blocked", false))
+	var parried: bool = bool(contact.get("parried", false))
+	var zone: String = str(contact.get("zone", "torso_upper"))
+	var vital_bonus: int = int(contact.get("vital_bonus", 0))
+	var hasty: bool = d.move == HASTY
+
+	var move_mod: int = int(am.get("force_mod", 0)) + vital_bonus
+	if a.move == SWEEP:
+		move_mod += int(a.bonus)
+	var bonuses: Dictionary = a.get("move_bonuses", {})
+	move_mod += int(bonuses.get(a.move, 0))
+	var exec_a: Dictionary = last_exec[i] if last_exec[i] is Dictionary else {}
+	var exec_d: Dictionary = last_exec[1 - i] if last_exec[1 - i] is Dictionary else {}
+	var atk_exec_mod: int = int(exec_a.get("clash_mod", 0))
+	var def_exec_mod: int = int(exec_d.get("clash_mod", 0))
+	var atk_mod: int = int(a.force) + move_mod + atk_exec_mod + Relics.attack_mod(a, d, DEFENSE)
+	var def_mod: int = int(d.agility) + def_exec_mod + Relics.defense_mod(d, blocked, DEFENSE)
+
+	var atk_sum: int = int(exec_a.get("sum", 7))
+	var def_sum: int = int(exec_d.get("sum", 7))
+	var atk_dice: Array = exec_a.get("dice", [4, 3])
+	var def_dice: Array = exec_d.get("dice", [4, 3])
+	var margin: int = (atk_sum + atk_mod) - (def_sum + def_mod)
+
+	var tier_name := "Clean Hit"
+	var pip_dmg := 1
+	var next_posture := "Forward"
+	if parried:
+		tier_name = "Parried Off-Balance"
+		pip_dmg = 0
+		next_posture = "Stable"
+	else:
+		var tier := TIERS.back() as Array
+		for row in TIERS:
+			if margin >= row[0]:
+				tier = row
+				break
+		tier_name = str(tier[1])
+		pip_dmg = int(tier[2])
+		next_posture = str(tier[3])
+		if tier_name == "Graze/Exchange":
+			if str(d.get("before", "Stable")) == "Off-Balance":
+				pip_dmg = 1
+				next_posture = "Off-Balance"
+			else:
+				next_posture = _drop_posture(str(d.get("posture", "Stable")))
+		elif blocked and not ("glass_fang" in d.get("relics", [])):
+			if tier_name == "Guard Break":
+				pip_dmg = 1
+			elif tier_name == "Clean Hit":
+				pip_dmg = 0
+				tier_name = "Graze/Exchange"
+				next_posture = _drop_posture(str(d.get("posture", "Stable")))
+		elif hasty and tier_name == "Clean Hit":
+			next_posture = "Off-Balance"
+
+	var hit := {
+		"attacker": i,
+		"move": a.move,
+		"margin": margin,
+		"tier": tier_name,
+		"damage": pip_dmg,
+		"posture": next_posture,
+		"tick": elapsed,
+		"zone": zone,
+		"blocked": blocked,
+		"parried": parried,
+		"vital_bonus": vital_bonus,
+		"contact_pt": contact.get("contact_pt", Vector3.ZERO),
+		"sweep_knockdown": bool(contact.get("sweep_knockdown", false)),
+		"math": "%d+%d%+d vs %d+%d%+d" % [atk_dice[0], atk_dice[1], atk_mod, def_dice[0], def_dice[1], def_mod],
+		"atk_dice": atk_dice,
+		"def_dice": def_dice,
+		"atk_mod": atk_mod,
+		"def_mod": def_mod,
+	}
+	Relics.apply_aftermath(hit, a, d)
+	return hit
 
 
 func simulate_segment(player_move: String, enemy_move: String, force_pass: bool = false, max_ticks: int = 45) -> Dictionary:
@@ -361,30 +519,42 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 	var trace := []
 	var prev_splatted := [bool(units[0].get("wall_splatted", false)), bool(units[1].get("wall_splatted", false))]
 	var ko_tail := -1
+	var min_clear := [99.0, 99.0]
+	var threat_arcs := [[], []]
 
 	for _step in max_ticks:
 		elapsed += 1
 		_advance_continuous_unit(0, opp_dist)
 		_advance_continuous_unit(1, opp_dist)
+		var contact_results := [{}, {}]
 		var hits := []
 		for i in 2:
-			if _continuous_can_hit(i):
+			var cres := _evaluate_continuous_contact(i)
+			contact_results[i] = cres
+			var seg: Array = cres.get("atk_seg", [])
+			if seg.size() == 2:
+				threat_arcs[i].append(seg)
+			var cl_m := float(cres.get("clearance_m", 99.0))
+			if cl_m < min_clear[i]:
+				min_clear[i] = cl_m
+			if bool(cres.get("hit", false)):
 				hits.append(i)
-		# Note evasions on continuous timeline
+		# Note true geometric evasions (attacker's strike passed within 0.48m without hitting!)
 		for i in 2:
-			if _continuous_active(i) and not (i in hits):
-				var attacker: Dictionary = units[i]
-				var defender: Dictionary = units[1 - i]
-				if str(defender.get("state", "READY")) == "ACTION" and defender.move in ["Left", "Right", ROLL, SLIDE]:
+			if _continuous_in_active_window(i) and not (i in hits):
+				var cl_val := float(contact_results[i].get("clearance_m", 99.0))
+				if cl_val < 0.48:
+					var defender: Dictionary = units[1 - i]
 					defender.evaded_next = true
-					defender.structure = maxi(0, int(defender.get("structure", 0)) - 18)
-					if STRIKES[attacker.move].get("high", false) and defender.move == SLIDE:
+					defender.last_clearance_m = cl_val
+					defender.structure = maxi(0, int(defender.get("structure", 0)) - 12)
+					if str(defender.get("support", "TWO_FEET")) == "CROUCHED":
 						defender.ducked_high = true
 		if hits:
 			var batch := []
 			for i in 2:
-				if i in hits and _continuous_active(i):
-					batch.append(_check(i))
+				if i in hits and _continuous_in_active_window(i):
+					batch.append(_check_capsule(i, contact_results[i]))
 					units[i].move_resolved = true
 					resolved[i] = true
 			for hit in batch:
@@ -393,6 +563,7 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 				var defender: Dictionary = units[1 - i]
 				var dmg: int = int(hit.damage)
 				defender.hp = maxi(0, int(defender.hp) - dmg)
+				defender.last_hit_zone = str(hit.get("zone", ""))
 				var heal := int(hit.get("heal", 0))
 				if heal > 0:
 					attacker.hp = mini(int(attacker.get("max_hp", 6)), int(attacker.hp) + heal)
@@ -412,7 +583,9 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 					if int(attacker.structure) >= MAX_STRUCTURE:
 						attacker.structure = 0
 						attacker.hp = maxi(0, int(attacker.hp) - 1)
+						attacker.support = "GROUNDED_BACK"
 						hit["structure_break"] = true
+						hit["knockdown"] = true
 				else:
 					var used: Array = combo_moves_used[i]
 					var repeats := used.count(hit.move)
@@ -422,7 +595,7 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 					hit["stale_push"] = stale_push
 					hit["stale_repeats"] = repeats
 
-					var base_kb := float({"Guard Break": 0.24, "Clean Hit": 0.135, "Graze/Exchange": 0.045}.get(hit.tier, 0.045))
+					var base_kb := float({"Guard Break": 0.22, "Clean Hit": 0.125, "Graze/Exchange": 0.045}.get(hit.tier, 0.045))
 					var push_dir_2d: Vector2 = attacker.pos.direction_to(defender.pos)
 					if push_dir_2d == Vector2.ZERO:
 						push_dir_2d = attacker.facing
@@ -433,36 +606,41 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 						s_gain = 45
 					elif hit.tier == "Clean Hit":
 						s_gain = 28
-					elif defender.move == GUARD:
+					elif bool(hit.get("blocked", false)):
 						s_gain = 18
 					s_gain = int(round(float(s_gain) * stale_struct))
 					defender.structure = int(defender.get("structure", 0)) + s_gain
+					var trigger_kd: bool = bool(hit.get("sweep_knockdown", false))
 					if int(defender.structure) >= MAX_STRUCTURE:
 						defender.structure = 0
 						defender.posture = "Off-Balance"
 						defender.hp = maxi(0, int(defender.hp) - 1)
 						hit["structure_break"] = true
-						defender.knockback_vel = push_dir_2d * (0.26 * stale_push)
+						trigger_kd = true
+						defender.knockback_vel = push_dir_2d * (0.24 * stale_push)
 					elif defender.move != HASTY and defender.posture != "Off-Balance":
-						if not (defender.move == GUARD and "iron_root" in defender.get("relics", [])):
+						if not (bool(hit.get("blocked", false)) and "iron_root" in defender.get("relics", [])):
 							if hit.posture == "Off-Balance" and int(defender.get("grit", 2)) >= 4 and not bool(defender.get("poise_used", false)):
 								defender.poise_used = true
 								defender.posture = "Forward"
 							else:
 								defender.posture = hit.posture
 
-					# Apply real hitstun frames to defender so attacker gets real frame advantage!
+					# Apply real hitstun & Knockdown (4D Support State -> GROUNDED_BACK!)
 					var stun_f := int({"Guard Break": 26, "Clean Hit": 18, "Graze/Exchange": 8}.get(hit.tier, 8))
-					if hit.tier in ["Clean Hit", "Guard Break"] or bool(hit.get("structure_break", false)):
-						var def_was_striking: bool = str(defender.get("state", "READY")) == "ACTION" and defender.move in STRIKES and not bool(defender.get("move_resolved", false))
+					if hit.tier in ["Clean Hit", "Guard Break"] or bool(hit.get("structure_break", false)) or trigger_kd:
+						var def_was_striking: bool = str(defender.get("state", "READY")) == "ACTION" and MoveCatalog.is_strike(str(defender.move)) and not bool(defender.get("move_resolved", false))
 						var def_rem := effective_tick(1 - i, str(defender.move)) - int(defender.get("state_tick", 0))
 						if def_was_striking and def_rem >= 3:
 							hit["interrupted"] = true
 						defender.state = "HITSTUN"
-						defender.hitstun = stun_f
+						defender.hitstun = maxi(stun_f, 22 if trigger_kd else stun_f)
 						defender.state_tick = 0
 						defender.move_resolved = true
-						defender.anim_reaction = "Guard Break" if hit.tier == "Guard Break" else "Clean Hit"
+						defender.anim_reaction = "Guard Break" if (hit.tier == "Guard Break" or trigger_kd) else "Clean Hit"
+						if trigger_kd:
+							defender.support = "GROUNDED_BACK"
+							hit["knockdown"] = true
 						defender.combo_count = 0
 						attacker.combo_count = int(attacker.get("combo_count", 0)) + 1
 						hit["combo_count"] = int(attacker.combo_count)
@@ -475,8 +653,10 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 					if hit.tier in ["Clean Hit", "Guard Break"] and not bool(defender.get("wall_splatted", false)) and is_wall_splat_zone(defender.pos):
 						defender.wall_splatted = true
 						hit["wall_splat"] = true
+						hit["knockdown"] = true
 						defender.hp = maxi(0, int(defender.hp) - 1)
 						defender.posture = "Off-Balance"
+						defender.support = "GROUNDED_BACK"
 						defender.hitstun = maxi(int(defender.hitstun), 24)
 						var bounce_dir: Vector2 = -push_dir_2d
 						defender.knockback_vel = bounce_dir * 0.11
@@ -484,11 +664,13 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 
 				if int(defender.hp) == 0:
 					defender.state = "KO"
+					defender.support = "GROUNDED_BACK"
 					defender.anim_reaction = "KO"
 					defender.move_resolved = true
 					resolved[1 - i] = true
 				if int(attacker.hp) == 0:
 					attacker.state = "KO"
+					attacker.support = "GROUNDED_BACK"
 					attacker.anim_reaction = "KO"
 					attacker.move_resolved = true
 					resolved[i] = true
@@ -504,6 +686,7 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 			"tick": elapsed,
 			"pos": [units[0].pos, units[1].pos],
 			"postures": [units[0].posture, units[1].posture],
+			"supports": [str(units[0].get("support", "TWO_FEET")), str(units[1].get("support", "TWO_FEET"))],
 			"states": [str(units[0].state), str(units[1].state)],
 			"state_ticks": [int(units[0].state_tick), int(units[1].state_tick)],
 			"moves": [str(units[0].move), str(units[1].move)],
@@ -533,6 +716,9 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 		if p0_actionable and elapsed >= 6:
 			p0.state = "READY"
 			p0.hit_cancel_at = -1
+			var p0_m := MoveCatalog.get_move(str(p0.move))
+			if not p0_m.is_empty():
+				p0.support = str(p0_m.get("end_support", p0.support))
 			break
 
 	last_outcome_code = classify_outcome()
@@ -562,6 +748,8 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 		"frame_adv": enemy_rem,
 		"enemy_state": str(units[1].state),
 		"enemy_hitstun": int(units[1].hitstun),
+		"min_clearance": min_clear,
+		"threat_arcs": threat_arcs,
 		"trace": trace,
 	}
 
@@ -578,63 +766,76 @@ func simulate_ghost_preview(player_move: String, enemy_move: String, max_ticks: 
 	var e_hits := false
 	var p_hit_tick := -1
 	var e_hit_tick := -1
+	var p_zone := ""
+	var e_zone := ""
+	var p_parried := false
+	var e_blocked := false
+	var target_pt := Vector3.ZERO
 	for c in seg.contacts:
 		var a_idx := int(c.attacker)
 		var ct := int(c.tick)
 		if first_hit_tick < 0:
 			first_hit_tick = ct
+			target_pt = c.get("contact_pt", Vector3.ZERO)
 		if a_idx == 0 and not p_hits:
 			p_hits = true
 			p_hit_tick = ct
+			p_zone = str(c.get("zone", "")).to_upper()
 		elif a_idx == 1 and not e_hits:
 			e_hits = true
 			e_hit_tick = ct
+			e_zone = str(c.get("zone", "")).to_upper()
+			p_parried = bool(c.get("parried", false))
+			e_blocked = bool(c.get("blocked", false))
 
 	var adv := int(seg.get("frame_adv", 0))
+	var e_clear_cm := int(round(float(seg.min_clearance[1]) * 100.0))
 	var label := "NEUTRAL"
 	var kind := "neutral"
 	var enemy_stunned := str(units[1].get("state", "READY")) == "HITSTUN"
-	if p_hits and not e_hits:
+	if p_parried:
+		label = "PARRY DEFLECT @%dF · +%dF" % [e_hit_tick, adv]
+		kind = "win"
+	elif p_hits and not e_hits:
+		var z_tag := " (%s)" % p_zone if not p_zone.is_empty() else ""
 		if enemy_stunned:
-			label = "COMBO HIT @%dF · +%dF" % [p_hit_tick, adv]
+			label = "COMBO%s @%dF · +%dF" % [z_tag, p_hit_tick, adv]
 		elif bool(tmp.units[0].get("ducked_high", false)):
-			label = "DUCK COUNTER @%dF" % p_hit_tick
-		elif enemy_move == GUARD and not enemy_busy_check(units[1]):
-			label = "VS GUARD @%dF" % p_hit_tick
+			label = "SLIP COUNTER%s @%dF" % [z_tag, p_hit_tick]
+		elif p_zone == "GUARD":
+			label = "GUARD CLASH @%dF" % p_hit_tick
 			kind = "trade"
 		else:
-			label = "HIT @%dF · +%dF" % [p_hit_tick, adv]
+			label = "HIT%s @%dF · +%dF" % [z_tag, p_hit_tick, adv]
 		if kind != "trade":
 			kind = "win"
 	elif e_hits and not p_hits:
-		if player_move == GUARD:
-			label = "BLOCK / PARRY @%dF" % e_hit_tick
+		if e_blocked:
+			label = "GUARD BLOCK @%dF" % e_hit_tick
 			kind = "neutral"
 		else:
-			label = "HIT BY FOE @%dF" % e_hit_tick
+			label = "EXPOSED %s @%dF" % [e_zone if not e_zone.is_empty() else "HIT", e_hit_tick]
 			kind = "danger"
 	elif p_hits and e_hits:
 		var diff := e_hit_tick - p_hit_tick
 		if diff >= 3:
-			label = "INTERRUPT @%dF · +%dF" % [p_hit_tick, adv]
+			label = "INTERRUPT %s @%dF · +%dF" % [p_zone, p_hit_tick, adv]
 			kind = "win"
 		elif diff <= -3:
-			label = "OUTSPED @%dF" % e_hit_tick
+			label = "OUTSPED (%s) @%dF" % [e_zone, e_hit_tick]
 			kind = "danger"
 		else:
 			label = "TRADE @%dF" % first_hit_tick
 			kind = "trade"
-	elif bool(tmp.units[0].get("ducked_high", false)):
-		label = "DUCKS HIGH · +%dF" % adv
-		kind = "win"
-	elif bool(tmp.units[0].get("evaded_next", false)):
-		label = "EVADES · +%dF" % adv
+	elif bool(tmp.units[0].get("evaded_next", false)) or (e_clear_cm > 0 and e_clear_cm < 48):
+		label = "EVADED BY %dcm · +%dF" % [e_clear_cm, adv]
 		kind = "win"
 	elif adv > 0:
 		label = "ADVANTAGE · +%dF" % adv
 		kind = "win"
-	elif player_move in STRIKES:
-		label = "WHIFF · OUT OF REACH"
+	elif MoveCatalog.is_strike(player_move):
+		var p_clear_cm := int(round(float(seg.min_clearance[0]) * 100.0))
+		label = "WHIFF · SHORT %dcm" % mini(99, maxi(5, p_clear_cm))
 
 	var hold_idx := mini(maxi(0, (first_hit_tick + 5 if first_hit_tick > 0 else frames.size() - 1)), maxi(0, frames.size() - 1))
 	var contact_pos: Array = frames[hold_idx].pos if not frames.is_empty() else [units[0].pos, units[1].pos]
@@ -643,6 +844,11 @@ func simulate_ghost_preview(player_move: String, enemy_move: String, max_ticks: 
 		"kind": kind,
 		"p_hits": p_hits,
 		"e_hits": e_hits,
+		"p_zone": p_zone,
+		"e_zone": e_zone,
+		"target_pt": target_pt,
+		"clearance_cm": e_clear_cm,
+		"threat_arcs": seg.get("threat_arcs", [[], []]),
 		"first_hit_tick": first_hit_tick,
 		"hold_idx": hold_idx,
 		"frame_adv": adv,
@@ -932,9 +1138,14 @@ func preview_spatial_matchup(player_move: String, enemy_move: String) -> Diction
 
 
 func effective_tick(i: int, move_name: String) -> int:
-	if not (move_name in STRIKES):
+	var m := MoveCatalog.get_move(move_name)
+	var base := 0
+	if not m.is_empty() and int(m.get("active_start", 0)) > 0:
+		base = int(m.get("active_start", 18))
+	elif move_name in STRIKES:
+		base = int(STRIKES[move_name].tick)
+	else:
 		return 0
-	var base := int(STRIKES[move_name].tick)
 	# Off-Balance fighters lose 4 frames of startup speed (clear tactical carryover).
 	if str(units[i].get("before", units[i].get("posture", "Stable"))) == "Off-Balance":
 		return base + 4
