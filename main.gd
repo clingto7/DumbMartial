@@ -488,7 +488,10 @@ func _input(event: InputEvent) -> void:
 	elif event.keycode == KEY_D:
 		toggle_deck_mode()
 	elif event.keycode == KEY_P:
-		toggle_pixel_mode()
+		if phase == "Replay":
+			replay.paused = not replay.paused
+		else:
+			toggle_pixel_mode()
 	elif event.keycode == KEY_M:
 		toggle_mute_mode()
 	elif event.keycode == KEY_SPACE:
@@ -498,6 +501,18 @@ func _input(event: InputEvent) -> void:
 			choose(selected_move)
 		elif phase in ["Upgrade", "Victory", "Defeat", "Double KO"] and replay.has_frames():
 			start_replay()
+	elif phase == "Replay":
+		if event.keycode == KEY_1:
+			replay.speed_mult = 0.25
+		elif event.keycode == KEY_2:
+			replay.speed_mult = 0.5
+		elif event.keycode == KEY_3:
+			replay.speed_mult = 1.0
+		elif event.keycode in [KEY_P, KEY_ENTER, KEY_KP_ENTER]:
+			replay.paused = not replay.paused
+		elif event.keycode in [KEY_RIGHT, KEY_PERIOD]:
+			replay.paused = true
+			_step_replay(true)
 	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER] and phase == "DecisionWindow":
 		choose(selected_move)
 	elif event.keycode in [KEY_LEFT, KEY_A] and phase == "DecisionWindow":
@@ -629,10 +644,21 @@ func _process(_delta: float) -> void:
 		if _slow_tail <= 0.0:
 			Engine.time_scale = 1.0
 	if fighters.size() == 2:
+		if arena.camera and DisplayServer.get_name() != "headless":
+			var a0: Vector2 = arena.camera.unproject_position(fighters[0].position + Vector3(0.0, 0.9, 0.0))
+			var a1: Vector2 = arena.camera.unproject_position(fighters[1].position + Vector3(0.0, 0.9, 0.0))
+			hud.set_speed_line_anchors(a0, a1)
 		arena.frame_fighters(fighters[0].position, fighters[1].position, phase == "DecisionWindow", cam_shake, wall_dt, false)
 
 
-func _step_replay() -> void:
+func _step_replay(force_single: bool = false) -> void:
+	if replay.paused and not force_single:
+		return
+	if not force_single:
+		replay._accum += replay.speed_mult
+		if replay._accum < 1.0:
+			return
+		replay._accum -= 1.0
 	var frame: Dictionary = replay.step_playback()
 	if not frame.get("active", false):
 		_stop_replay()
@@ -655,7 +681,8 @@ func _step_replay() -> void:
 			vfx.shockwave(Vector3(hit_ev.contact_pt.x, 0.02, hit_ev.contact_pt.z), Color("ff4a4a") if r_tier == "KO" else Color("ffd36b"))
 		arena.punch_camera(hit_ev.push_dir, hit_ev.push_mag * 0.6, -2.5 if hit_ev.tier == "Guard Break" else 0.0)
 		_play_tier_sfx(hit_ev.tier, hit_ev.ko)
-	hud.refresh(beat.units, run.fight, int(frame.beat_idx) + 1, "REPLAY  ·  BEAT %d/%d" % [int(frame.beat_idx) + 1, int(frame.beat_total)], false, true)
+	var state_tag := "PAUSED · STEP" if replay.paused else "x%.2f" % replay.speed_mult
+	hud.refresh(beat.units, run.fight, int(frame.beat_idx) + 1, "REPLAY %s  ·  BEAT %d/%d" % [state_tag, int(frame.beat_idx) + 1, int(frame.beat_total)], false, true)
 
 
 func _physics_process(delta: float) -> void:
@@ -733,13 +760,15 @@ func _physics_process(delta: float) -> void:
 		push_dir.y = 0.0
 		if push_dir.length() > 0.001:
 			push_dir = push_dir.normalized()
-		var push_mag := float({"Guard Break": 1.05, "Clean Hit": 0.58, "Parried Off-Balance": 0.42}.get(hit.tier, 0.18))
+		var push_mag := float({"Guard Break": 1.05, "Clean Hit": 0.58, "Parried Off-Balance": 0.42}.get(hit.tier, 0.18)) * float(hit.get("stale_push", 1.0))
 		var impulse_dir := -push_dir if hit.tier == "Parried Off-Balance" else push_dir
 		var high_hit: bool = bool(Beat.STRIKES[hit.move].get("high", false))
 		var imp_str := float({"Guard Break": 1.35, "Clean Hit": 0.95, "Parried Off-Balance": 0.85}.get(hit.tier, 0.45))
 		fighters[target].apply_hit_impulse(impulse_dir, imp_str, high_hit)
 		vfx.burst(contact_pt, impulse_dir, vfx_tier)
 		vfx.dust(def_pos, 4 if hit.tier == "Guard Break" else 2)
+		if hit.tier in ["Guard Break", "Clean Hit"] or bool(hit.get("wall_splat", false)) or is_ko:
+			hud.pulse_speed_lines(1.0 if hit.tier == "Guard Break" or is_ko else 0.72)
 		if hit.tier == "Guard Break" or bool(hit.get("structure_break", false)) or is_ko:
 			Engine.time_scale = 0.42
 			_slow_tail = 0.16
@@ -793,12 +822,19 @@ func _physics_process(delta: float) -> void:
 				arena.trigger_impact(mid_pt, "Clean Hit")
 				arena.punch_camera(f_dir, 0.16, -1.6, 1.2 if i == 0 else -1.2)
 				fighters[1 - i].apply_hit_impulse(f_dir, 0.70, true)
+				hud.pulse_speed_lines(0.65)
 				sfx.play("clean_hit", 1.12, -5.0)
 		else:
 			fighters[i].pose(mv, postures[i], pose_t, reactions[i])
 		if mv in [Beat.STEP, "Left", "Right", Beat.ROLL, Beat.SLIDE, Beat.RUSH, Beat.SWEEP]:
 			if t_val == 4 or t_val == int(fighters[i].CLIP_MAP[mv].contact_tick):
 				vfx.dust(fighters[i].position)
+	# YOMI-style Hit-Cancel: return control early on Clean Hit / Guard Break instead of waiting out 45 ticks!
+	if beat.hit_cancel_ready and t_val >= 35 and int(beat.units[0].hp) > 0 and int(beat.units[1].hp) > 0:
+		arena.clear_cut()
+		log_text = "HIT CANCEL! Chain your next Move."
+		opening()
+		return
 	if t_val == 27 and pending_sim.contacts.is_empty():
 		describe()
 

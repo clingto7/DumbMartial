@@ -86,6 +86,8 @@ var elapsed := 0
 var resolved := [false, false]
 var last_exec := [{}, {}]
 var last_outcome_code := "NEUTRAL"
+var hit_cancel_ready := false
+var combo_moves_used := [[], []]
 
 
 func _init(seed_value: int = 1) -> void:
@@ -150,6 +152,7 @@ func begin() -> void:
 	contacts = []
 	last_exec = [{}, {}]
 	last_outcome_code = "NEUTRAL"
+	hit_cancel_ready = false
 	for i in 2:
 		var u: Dictionary = units[i]
 		u.start = u.pos
@@ -548,6 +551,15 @@ func resolve_tick(hits: Array) -> void:
 				attacker.hp = maxi(0, int(attacker.hp) - 1)
 				hit["structure_break"] = true
 		else:
+			# YOMI-style stale move scaling: repeating the same move boosts pushback 1.25x and trims pressure.
+			var used: Array = combo_moves_used[i]
+			var repeats := used.count(hit.move)
+			used.append(hit.move)
+			var stale_push := pow(1.25, float(repeats))
+			var stale_struct := maxf(0.55, 1.0 - 0.15 * float(repeats))
+			hit["stale_push"] = stale_push
+			hit["stale_repeats"] = repeats
+
 			var s_gain := 22
 			if hit.tier == "Guard Break":
 				s_gain = 45
@@ -555,6 +567,7 @@ func resolve_tick(hits: Array) -> void:
 				s_gain = 28
 			elif defender.move == GUARD:
 				s_gain = 18
+			s_gain = int(round(float(s_gain) * stale_struct))
 			defender.structure = int(defender.get("structure", 0)) + s_gain
 			if int(defender.structure) >= MAX_STRUCTURE:
 				defender.structure = 0
@@ -568,6 +581,9 @@ func resolve_tick(hits: Array) -> void:
 						defender.posture = "Forward"
 					else:
 						defender.posture = hit.posture
+			# Hit-Cancel window opens on Clean Hit / Guard Break so attacker can chain immediately!
+			if i == 0 and hit.tier in ["Clean Hit", "Guard Break"] and int(defender.hp) > 0:
+				hit_cancel_ready = true
 			# Wall-Splat: knocking a foe back into the arena boundary deals +1 Pip and forces Off-Balance.
 			if hit.tier in ["Clean Hit", "Guard Break"] and is_wall_splat_zone(defender.pos):
 				hit["wall_splat"] = true
@@ -635,6 +651,9 @@ func simulate_beat(player_move: String, enemy_move: String) -> Dictionary:
 			"hit_count": contacts.size(),
 		})
 	last_outcome_code = classify_outcome()
+	# Reset combo move scaling when no hit lands on the Exchange.
+	if contacts.is_empty():
+		combo_moves_used = [[], []]
 	# Multi-beat Exchange follow-through clip cue (setup -> clash -> payoff).
 	var follow_clips := ["", ""]
 	match last_outcome_code:

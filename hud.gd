@@ -67,6 +67,7 @@ const DIE_PIPS := {
 }
 
 var log_label: Label
+var speed_lines: Control
 var _combat_root: Control
 var _health: Array[Label] = []
 var _pip_rects: Array = [[], []]
@@ -154,6 +155,9 @@ func _build_combat_hud() -> void:
 	_combat_root.size = Vector2(1280, 720)
 	_combat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_combat_root)
+
+	speed_lines = preload("res://speed_lines.gd").new()
+	_combat_root.add_child(speed_lines)
 
 	_fighter_panel(36, "PLAYER", CYAN, false)
 	_enemy_title = _fighter_panel(824, "OPPONENT", CORAL, true)
@@ -579,7 +583,19 @@ func _hide_stage_card() -> void:
 		_stage_card_label.visible = false
 
 
+func pulse_speed_lines(strength: float = 1.0) -> void:
+	if speed_lines:
+		speed_lines.pulse(strength)
+
+
+func set_speed_line_anchors(p0: Vector2, p1: Vector2) -> void:
+	if speed_lines:
+		speed_lines.set_fighter_anchors(p0, p1)
+
+
 func step_fx(delta: float) -> void:
+	if speed_lines:
+		speed_lines.step(delta)
 	for i in 2:
 		if _pip_flash_t[i] > 0.0:
 			_pip_flash_t[i] = maxf(0.0, _pip_flash_t[i] - delta)

@@ -4,6 +4,9 @@ const MAX_RECORD_TICK := 45
 
 var beats: Array[Dictionary] = []
 var playing := false
+var paused := false
+var speed_mult := 1.0
+var _accum := 0.0
 var _beat_idx := 0
 var _frame_idx := 0
 
@@ -11,6 +14,8 @@ var _frame_idx := 0
 func clear() -> void:
 	beats.clear()
 	playing = false
+	paused = false
+	_accum = 0.0
 	_beat_idx = 0
 	_frame_idx = 0
 
