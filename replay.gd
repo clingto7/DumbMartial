@@ -36,7 +36,8 @@ func set_moves(m0: String, m1: String) -> void:
 		beats[-1]["moves"] = [m0, m1]
 
 
-func record_tick(tick: int, pos_pair: Array, postures: Array, reactions: Array, hit_events: Array) -> void:
+func record_tick(tick: int, pos_pair: Array, postures: Array, reactions: Array, hit_events: Array,
+		state_ticks: Array = [], frame_moves: Array = []) -> void:
 	if beats.is_empty() or tick > MAX_RECORD_TICK:
 		return
 	if pos_pair.size() < 2 or postures.size() < 2 or reactions.size() < 2:
@@ -44,6 +45,8 @@ func record_tick(tick: int, pos_pair: Array, postures: Array, reactions: Array, 
 	var frames: Array = beats[-1]["frames"]
 	frames.append({
 		"tick": tick,
+		"state_ticks": [int(state_ticks[0]), int(state_ticks[1])] if state_ticks.size() >= 2 else [tick, tick],
+		"moves": [str(frame_moves[0]), str(frame_moves[1])] if frame_moves.size() >= 2 else beats[-1]["moves"],
 		"pos": [pos_pair[0], pos_pair[1]],
 		"postures": [postures[0], postures[1]],
 		"reactions": [reactions[0], reactions[1]],
@@ -91,9 +94,10 @@ func step_playback() -> Dictionary:
 		"beat_idx": _beat_idx,
 		"beat_total": beats.size(),
 		"tick": frame["tick"],
+		"state_ticks": frame.get("state_ticks", [frame["tick"], frame["tick"]]),
 		"pos": frame["pos"],
 		"facing": beat["facing"],
-		"moves": beat["moves"],
+		"moves": frame.get("moves", beat["moves"]),
 		"postures": frame["postures"],
 		"reactions": frame["reactions"],
 		"hits": frame["hits"],

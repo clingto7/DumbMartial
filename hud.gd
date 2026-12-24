@@ -112,12 +112,21 @@ var _dice_math: Label
 var _dice_verdict: Label
 var _dice_active := false
 var _dice_elapsed := 0.0
-var _dice_roll_dur := 0.28
+var _dice_roll_dur := 0.22
 var _dice_hold_dur := 0.22
 var _dice_final := [4, 3]
 var _dice_tier := "PASS"
 var _dice_shuffle_rng := RandomNumberGenerator.new()
 var _dice_shuffle_acc := 0.0
+
+# Hitstop Clash-Stamp 2d6 (non-blocking impact popup)
+var _clash_dice_root: Control
+var _clash_dice_box: Panel
+var _clash_die_labels: Array[Label] = []
+var _clash_dice_text: Label
+var _clash_dice_tier: Label
+var _clash_dice_timer := 0.0
+var _clash_dice_max := 0.65
 
 var _stage_card_box: ColorRect
 var _stage_card_label: Label
@@ -241,6 +250,22 @@ func _build_dice_widget() -> void:
 	_dice_math = _label_in(_dice_root, Rect2(493, 162, 294, 16), "", 12, TEXT)
 	_dice_verdict = _label_in(_dice_root, Rect2(493, 178, 294, 20), "", 15, GOLD)
 
+	# Hitstop 2d6 Clash Stamp (snaps beside contact point during freeze frame, non-blocking)
+	_clash_dice_root = Control.new()
+	_clash_dice_root.size = Vector2(260, 68)
+	_clash_dice_root.pivot_offset = Vector2(130, 34)
+	_clash_dice_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clash_dice_root.visible = false
+	add_child(_clash_dice_root)
+	_clash_dice_box = _styled_panel(_clash_dice_root, Rect2(0, 0, 260, 68), _panel_style(Color("#0c111ce8"), GOLD, 2, 3))
+	_clash_die_labels.clear()
+	for d in 2:
+		var badge := _styled_panel(_clash_dice_root, Rect2(10 + d * 36, 15, 30, 36), _panel_style(Color("#f4efe2"), Color("#1a202c"), 2, 3))
+		var lbl := _label_in(badge, Rect2(0, 0, 30, 36), "4", 18, Color("#151a24"), HORIZONTAL_ALIGNMENT_CENTER)
+		_clash_die_labels.append(lbl)
+	_clash_dice_tier = _label_in(_clash_dice_root, Rect2(86, 10, 166, 22), "", 14, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_clash_dice_text = _label_in(_clash_dice_root, Rect2(86, 34, 166, 20), "", 11, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+
 
 func _set_die_face(die_idx: int, value: int) -> void:
 	var v := clampi(value, 1, 6)
@@ -288,6 +313,41 @@ func hide_dice_roll() -> void:
 
 func is_dice_rolling() -> bool:
 	return _dice_active
+
+
+func show_hitstop_dice(hit: Dictionary, screen_pos: Vector2) -> void:
+	if not _clash_dice_root:
+		return
+	var atk_dice: Array = hit.get("atk_dice", [4, 3])
+	if atk_dice.size() >= 2 and _clash_die_labels.size() >= 2:
+		_clash_die_labels[0].text = str(int(atk_dice[0]))
+		_clash_die_labels[1].text = str(int(atk_dice[1]))
+	var tier := str(hit.get("tier", "Clean Hit"))
+	var col := GOLD
+	if tier == "Guard Break":
+		col = CORAL
+	elif tier == "Parried Off-Balance":
+		col = CYAN
+	elif tier == "Graze/Exchange":
+		col = MUTED
+	var combo_n := int(hit.get("combo_count", 0))
+	var suffix := " · %d HIT" % combo_n if combo_n >= 2 else ""
+	_clash_dice_tier.text = "%s%s" % [tier.to_upper(), suffix]
+	_clash_dice_tier.add_theme_color_override("font_color", col)
+	_clash_dice_text.text = str(hit.get("math", ""))
+	var cx := clampf(screen_pos.x - 130.0, 28.0, 990.0)
+	var cy := clampf(screen_pos.y - 118.0, 92.0, 540.0)
+	_clash_dice_root.position = Vector2(cx, cy)
+	_clash_dice_root.scale = Vector2.ONE * 1.24
+	_clash_dice_root.modulate.a = 1.0
+	_clash_dice_root.visible = true
+	_clash_dice_timer = _clash_dice_max
+
+
+func hide_hitstop_dice() -> void:
+	_clash_dice_timer = 0.0
+	if _clash_dice_root:
+		_clash_dice_root.visible = false
 
 
 func _build_title_screen() -> void:
@@ -523,12 +583,14 @@ func set_stage_toggles(_pixel_on: bool, _muted: bool) -> void:
 	pass
 
 
-func set_telegraph(intent: String, blurred: bool = false) -> void:
-	var show := not intent.is_empty()
+func set_telegraph(intent: String, blurred: bool = false, custom_override: String = "") -> void:
+	var show := not intent.is_empty() or not custom_override.is_empty()
 	_telegraph_box.visible = show
 	_telegraph_label.visible = show
 	if show:
-		if blurred:
+		if not custom_override.is_empty():
+			_telegraph_label.text = custom_override
+		elif blurred:
 			if intent in Beat.STRIKES:
 				_telegraph_label.text = "HIGH STRIKE ?" if bool(Beat.STRIKES[intent].get("high", false)) else "LOW / WIDE ?"
 			else:
@@ -607,6 +669,15 @@ func step_fx(delta: float) -> void:
 		_stage_card_label.modulate.a = alpha
 		if _stage_card_timer <= 0.0:
 			_hide_stage_card()
+
+	if _clash_dice_timer > 0.0 and _clash_dice_root:
+		_clash_dice_timer = maxf(0.0, _clash_dice_timer - delta)
+		var prog := 1.0 - clampf(_clash_dice_timer / maxf(_clash_dice_max, 0.001), 0.0, 1.0)
+		var pop := lerpf(1.24, 1.0, clampf(prog * 6.0, 0.0, 1.0))
+		_clash_dice_root.scale = Vector2.ONE * pop
+		_clash_dice_root.modulate.a = clampf((1.0 - prog) * 3.0, 0.0, 1.0)
+		if _clash_dice_timer <= 0.0:
+			_clash_dice_root.visible = false
 
 	if _dice_active:
 		_dice_elapsed += delta

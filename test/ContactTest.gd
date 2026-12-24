@@ -17,15 +17,13 @@ func test_live_beat_matches_single_truth_simulation() -> void:
 	expected.units[1].max_hp = 3
 	expected.units[1].force = 2
 	expected.units[1].agility = 2
-	var exp_res := expected.simulate_beat(Beat.JAB, game.intent)
+	expected.reset_continuous_state()
+	var exp_res := expected.simulate_segment(Beat.JAB, game.intent)
 
 	await runner.simulate_key_pressed(KEY_1)
-	assert_str(game.phase).is_equal("DiceRoll")
-	assert_array(game.pending_sim.contacts).is_equal(exp_res.contacts)
-	# Fast-forward animated dice into choreography
-	game.hud.hide_dice_roll()
-	game._begin_choreography()
+	# Straight Jab is a fundamental basic move: launches straight into Choreography with Hitstop 2d6 clash stamp.
 	assert_str(game.phase).is_equal("Choreography")
+	assert_array(game.pending_sim.contacts).is_equal(exp_res.contacts)
 	for _tick in 120:
 		if game.phase != "Choreography":
 			break

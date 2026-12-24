@@ -28,7 +28,8 @@ func test_freeze_frame_has_no_timeout_and_mouse_orbits_without_committing() -> v
 	assert_str(game.phase).is_equal("DecisionWindow")
 
 	await runner.simulate_key_pressed(KEY_4)
-	assert_str(game.phase).is_equal("DiceRoll")
+	# Basic sidestep launches instantly into Choreography without pre-move DiceRoll stall!
+	assert_str(game.phase).is_equal("Choreography")
 	assert_str(game.beat.units[0].move).is_equal("Left")
 	await _finish_beat(game)
 

@@ -27,6 +27,10 @@ var intent := ""
 
 var pending_sim: Dictionary = {}
 var _pre_clash_units: Array = []
+var _ghost_preview: Dictionary = {}
+var _ghost_play_t := 0.0
+var _ghost_pause_t := 0.0
+var _insight_rng := RandomNumberGenerator.new()
 var _slow_tail := 0.0
 var _pending_slow_tail := 0.0
 var _pending_slow_scale := 1.0
@@ -310,7 +314,9 @@ func restart() -> void:
 	fighters[0].apply_profile(_player_visual())
 	hud.clear_callout()
 	hud.hide_dice_roll()
+	hud.hide_hitstop_dice()
 	run = Run.new(run_seed if run_seed else randi(), deck_mode)
+	_insight_rng.seed = (run_seed if run_seed else 97) + 17
 	start_fight()
 
 
@@ -324,9 +330,11 @@ func start_fight() -> void:
 	hud.clear_result()
 	hud.clear_callout()
 	hud.hide_dice_roll()
+	hud.hide_hitstop_dice()
 	hud.set_upgrade(run.upgrade)
 	replay.clear()
 	beat = run.beat
+	beat.reset_continuous_state()
 	var profile: Dictionary = run.current_profile()
 	fighters[1].apply_profile(profile.get("visual", {}))
 	var theme: Dictionary = arena.apply_stage(run.fight - 1)
@@ -345,17 +353,29 @@ func start_fight() -> void:
 
 
 func opening() -> void:
-	beat.begin()
 	number += 1
 	if number > 1:
 		run.deal_hand()
 	run.apply_stance_gated_hand()
-	intent = run.telegraph(number)
+	var enemy_u: Dictionary = beat.units[1]
+	var enemy_busy: bool = Beat.enemy_busy_check(enemy_u)
+	if not enemy_busy:
+		beat.begin()
+		intent = run.telegraph(number)
+	else:
+		# Continuous YOMI timeline: enemy stays frozen mid-swing or mid-hitstun!
+		beat.units[0].start = beat.units[0].pos
+		beat.units[0].facing = beat.units[0].pos.direction_to(enemy_u.pos)
+		if beat.units[0].facing == Vector2.ZERO:
+			beat.units[0].facing = Vector2.RIGHT
+		intent = str(enemy_u.move)
+		if intent.is_empty():
+			intent = run.telegraph(number)
 	phase = "DecisionWindow"
 	Engine.time_scale = 1.0
 	_set_mouse_locked(true)
 	selected_move = clampi(selected_move, 0, maxi(0, run.hand.size() - 1))
-	reactions = ["", ""]
+	reactions = ["", str(enemy_u.get("anim_reaction", ""))]
 	shake_target = -1
 	pending_sim = {}
 	arena.clear_cut()
@@ -368,21 +388,44 @@ func opening() -> void:
 		var u: Dictionary = beat.units[i]
 		fighters[i].visual_offset = Vector3.ZERO
 		fighters[i].knockback_vel = Vector3.ZERO
-		fighters[i].reset_hit_impulse()
+		if i == 0 or str(u.get("state", "READY")) != "HITSTUN":
+			fighters[i].reset_hit_impulse()
 		fighters[i].position = Vector3(u.pos.x, 0.0, u.pos.y)
 		fighters[i].rotation.y = atan2(-u.facing.x, -u.facing.y)
 		fighters[i].apply_stance_visual("OFF-BALANCE" if u.posture == "Off-Balance" else str(u.get("stance", "ORTHODOX")))
-		# Preserve prior Exchange momentum on Beat 2+ instead of resetting to stiff idle.
-		if number == 1:
-			fighters[i].pose("" if i == 0 else intent, u.posture, 0.55, "")
-		elif i == 1:
-			fighters[i].pose(intent, u.posture, 0.45, "")
-	arena.set_telegraph(beat.units[1].pos, beat.units[1].facing, intent, true)
+		if i == 0:
+			if number == 1:
+				fighters[0].pose("", u.posture, 0.55, "")
+		else:
+			if str(u.get("state", "READY")) == "HITSTUN":
+				fighters[1].pose(str(u.move), u.posture, float(maxi(2, int(u.state_tick) + 2)), str(u.get("anim_reaction", "Clean Hit")))
+			elif str(u.get("state", "READY")) == "ACTION":
+				fighters[1].pose(str(u.move), u.posture, float(maxi(2, int(u.state_tick))), "", float(beat.effective_tick(1, str(u.move))))
+			else:
+				fighters[1].pose(intent, u.posture, 0.45, "")
+	arena.set_telegraph(beat.units[1].pos, beat.units[1].facing, intent, not enemy_busy or str(enemy_u.get("state", "")) == "ACTION")
 	arena.set_postures(beat.units)
 	hud.clear_callout()
 	hud.hide_dice_roll()
-	var fog_telegraph: bool = int(beat.units[1].get("insight", 2)) >= int(beat.units[0].get("insight", 2)) + 2
-	hud.set_telegraph(intent, fog_telegraph)
+	var custom_telegraph := ""
+	var fog_telegraph := false
+	if str(enemy_u.get("state", "READY")) == "HITSTUN":
+		custom_telegraph = "STUNNED · %dF ADV" % int(enemy_u.get("hitstun", 0))
+	elif str(enemy_u.get("state", "READY")) == "ACTION":
+		var rem_f := maxi(0, int(enemy_u.get("move_total", 30)) - int(enemy_u.get("state_tick", 0)))
+		custom_telegraph = "MID-ACTION · %s (%dF)" % [intent.to_upper(), rem_f]
+	else:
+		var ins_gap := int(enemy_u.get("insight", 2)) - int(beat.units[0].get("insight", 2))
+		if ins_gap >= 3:
+			fog_telegraph = true
+		elif ins_gap == 2:
+			# Silent background Insight check: pierce telegraph fog on success
+			var roll_i := _insight_rng.randi_range(1, 6) + _insight_rng.randi_range(1, 6) + int(beat.units[0].get("insight", 2))
+			if roll_i >= 9:
+				custom_telegraph = "INSIGHT READ · %s" % intent.to_upper()
+			else:
+				fog_telegraph = true
+	hud.set_telegraph(intent, fog_telegraph, custom_telegraph)
 	refresh()
 	_update_move_preview()
 
@@ -392,10 +435,31 @@ func _hide_ghosts() -> void:
 		g.visible = false
 
 
+func _apply_ghost_frame(frame_idx: int) -> void:
+	var frames: Array = _ghost_preview.get("frames", [])
+	if frames.is_empty():
+		return
+	var idx := clampi(frame_idx, 0, frames.size() - 1)
+	var snap: Dictionary = frames[idx]
+	var pos: Array = snap.pos
+	var mv: Array = snap.moves
+	var st: Array = snap.state_ticks
+	var post: Array = snap.postures
+	var rct: Array = snap.reactions
+	for i in 2:
+		var g = ghosts[i]
+		var fdir: Vector2 = _ghost_preview.p_facing if i == 0 else _ghost_preview.e_facing
+		g.visible = true
+		g.position = Vector3(pos[i].x, 0.0, pos[i].y)
+		g.rotation.y = atan2(-fdir.x, -fdir.y)
+		g.pose(str(mv[i]), str(post[i]), float(maxi(2, int(st[i]))), str(rct[i]))
+
+
 func _update_move_preview() -> void:
 	if phase != "DecisionWindow" or run.hand.is_empty():
 		arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 		arena.set_ghost(Vector2.ZERO, false)
+		_ghost_preview = {}
 		_hide_ghosts()
 		hud.set_matchup_badge("", "neutral", false)
 		return
@@ -403,23 +467,16 @@ func _update_move_preview() -> void:
 	var move_name := str(run.hand[idx])
 	var p0: Dictionary = beat.units[0]
 	var info: Dictionary = Beat.move_check_info(p0, move_name)
-	var matchup: Dictionary = beat.preview_spatial_matchup(move_name, intent)
-	var c_pos: Array = matchup.contact_pos
-	var c_tick: float = float(matchup.contact_tick)
+	_ghost_preview = beat.simulate_ghost_preview(move_name, intent, 36)
+	_ghost_play_t = 0.0
+	_ghost_pause_t = 0.0
 
-	arena.set_player_preview(c_pos[0], matchup.p_facing, move_name, true)
+	var c_pos: Array = _ghost_preview.contact_pos
+	arena.set_player_preview(c_pos[0], _ghost_preview.p_facing, move_name, true)
 	arena.set_ghost(Vector2.ZERO, false)
-	# Pose dual translucent 3D skeletal ghosts right at the predicted contact frame!
-	for i in 2:
-		var g = ghosts[i]
-		var mv: String = move_name if i == 0 else intent
-		var fdir: Vector2 = matchup.p_facing if i == 0 else matchup.e_facing
-		g.visible = true
-		g.position = Vector3(c_pos[i].x, 0.0, c_pos[i].y)
-		g.rotation.y = atan2(-fdir.x, -fdir.y)
-		g.pose(mv, beat.units[i].posture, c_tick, "")
+	_apply_ghost_frame(int(_ghost_preview.get("hold_idx", 0)))
 	hud.set_selected_move(idx, move_name, info, true)
-	hud.set_matchup_badge(str(matchup.label), str(matchup.kind), true)
+	hud.set_matchup_badge(str(_ghost_preview.label), str(_ghost_preview.kind), true)
 
 
 func refresh() -> void:
@@ -550,26 +607,29 @@ func choose(index: int) -> void:
 
 	# Snapshot pre-clash HP/posture so DiceRoll never spoils the outcome before impact!
 	_pre_clash_units = beat.units.duplicate(true)
-	# Single-truth resolution before dice animation & choreography
-	pending_sim = beat.simulate_beat(picked_move, intent)
+	# Continuous YOMI-style actionable-frame resolution
+	pending_sim = beat.simulate_segment(picked_move, intent)
 	replay.begin_beat(beat.units)
 	replay.set_moves(pending_sim.moves[0], pending_sim.moves[1])
 
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_ghost(Vector2.ZERO, false)
-	_hide_ghosts()
+	_ghost_preview = {}
 	_hide_ghosts()
 	hud.clear_stage_card()
 	hud.set_telegraph("")
 	hud.set_selected_move(selected_move, picked_move, {}, false)
 
-	# Enter explicit animated Disco-Elysium Dice Roll phase
-	phase = "DiceRoll"
-	pixel_stage.set_slowmo(0.35)
-	sfx.play("dice_tick", 1.0, -4.0)
-	hud.start_dice_roll(pending_sim.player_exec)
-	hud.refresh(_pre_clash_units, run.fight, number, log_text, false, false)
+	# Basic fundamentals launch INSTANTLY (zero pre-move stall); high-risk heavy moves flash a brisk 2d6 check.
+	if Beat.is_risky_move(picked_move):
+		phase = "DiceRoll"
+		pixel_stage.set_slowmo(0.30)
+		sfx.play("dice_tick", 1.0, -4.0)
+		hud.start_dice_roll(pending_sim.player_exec)
+		hud.refresh(_pre_clash_units, run.fight, number, log_text, false, false)
+	else:
+		_begin_choreography()
 
 
 func _begin_choreography() -> void:
@@ -647,6 +707,22 @@ func _process(_delta: float) -> void:
 	if phase == "DiceRoll" and not hud.is_dice_rolling():
 		_begin_choreography()
 
+	# 1.5x Animated Looping Ghost Preview during DecisionWindow
+	if phase == "DecisionWindow" and not _ghost_preview.is_empty():
+		var g_frames: Array = _ghost_preview.get("frames", [])
+		if not g_frames.is_empty():
+			var end_idx: int = mini(int(_ghost_preview.get("hold_idx", g_frames.size() - 1)), g_frames.size() - 1)
+			if _ghost_pause_t > 0.0:
+				_ghost_pause_t = maxf(0.0, _ghost_pause_t - wall_dt)
+				if _ghost_pause_t <= 0.0:
+					_ghost_play_t = 0.0
+			else:
+				_ghost_play_t += wall_dt * 90.0
+				if int(_ghost_play_t) >= end_idx:
+					_ghost_play_t = float(end_idx)
+					_ghost_pause_t = 0.18
+			_apply_ghost_frame(int(_ghost_play_t))
+
 	if hitstop <= 0.0:
 		for fighter in fighters:
 			fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 16.0, 0.0, 1.0))
@@ -679,10 +755,11 @@ func _step_replay(force_single: bool = false) -> void:
 	var moves: Array = frame.moves
 	var postures: Array = frame.postures
 	var reacts: Array = frame.reactions
+	var st_ticks: Array = frame.get("state_ticks", [frame.tick, frame.tick])
 	for i in 2:
 		fighters[i].position = Vector3(pos[i].x, 0.0, pos[i].y)
 		fighters[i].rotation.y = atan2(-facing[i].x, -facing[i].y)
-		fighters[i].pose(moves[i], postures[i], float(frame.tick), reacts[i])
+		fighters[i].pose(str(moves[i]), str(postures[i]), float(maxi(2, int(st_ticks[i]))), str(reacts[i]))
 		fighters[i].set_flash(false)
 	for hit_ev in frame.hits:
 		arena.trigger_impact(hit_ev.contact_pt, hit_ev.tier)
@@ -745,32 +822,37 @@ func _physics_process(delta: float) -> void:
 	var snap: Dictionary = trace[choreo_tick]
 	var t_val: int = int(snap.tick)
 	var positions: Array = snap.pos
-	var moves: Array = pending_sim.moves
+	var moves: Array = snap.get("moves", pending_sim.moves)
 	var postures: Array = snap.postures
+	var state_ticks: Array = snap.get("state_ticks", [t_val, t_val])
+	var snap_reactions: Array = snap.get("reactions", reactions)
 	var kb_speeds: Array = snap.get("kb_speed", [0.0, 0.0])
 	var splat_now: int = int(snap.get("wall_splat", -1))
 	choreo_tick += 1
 
 	var eff_ticks := [
-		float(beat.effective_tick(0, moves[0])),
-		float(beat.effective_tick(1, moves[1])),
+		float(beat.effective_tick(0, str(moves[0]))),
+		float(beat.effective_tick(1, str(moves[1]))),
 	]
 
 	for i in 2:
+		if not str(snap_reactions[i]).is_empty() and reactions[i] == "":
+			reactions[i] = str(snap_reactions[i])
 		var p_vec := Vector3(positions[i].x, 0.0, positions[i].y)
-		# Smooth Motion Warp synced to real effective_tick (ramps in, holds through impact, eases out with zero snap-back).
-		var mv_warp: String = moves[i]
+		var f_tick := float(maxi(2, int(state_ticks[i])))
+		# Smooth Motion Warp synced to real per-fighter state_tick & effective_tick
+		var mv_warp: String = str(moves[i])
 		if mv_warp in Beat.STRIKES and pending_sim.contacts.size() > 0 and reactions[i] == "":
 			var other := Vector3(positions[1 - i].x, 0.0, positions[1 - i].y)
 			var dist := p_vec.distance_to(other)
 			var c_tick: float = eff_ticks[i] if eff_ticks[i] > 1.0 else 20.0
-			if dist > 1.24 and dist < 2.15 and float(t_val) <= c_tick + 14.0:
-				var w_in := smoothstep(2.0, c_tick, float(t_val))
-				var w_out := 1.0 - smoothstep(c_tick + 5.0, c_tick + 14.0, float(t_val))
+			if dist > 1.24 and dist < 2.15 and f_tick <= c_tick + 14.0:
+				var w_in := smoothstep(2.0, c_tick, f_tick)
+				var w_out := 1.0 - smoothstep(c_tick + 5.0, c_tick + 14.0, f_tick)
 				var pull := w_in * w_out * minf(dist - 1.20, 0.34)
 				p_vec += (other - p_vec).normalized() * pull
 		fighters[i].position = p_vec
-		fighters[i].pose(moves[i], postures[i], float(t_val), reactions[i], eff_ticks[i])
+		fighters[i].pose(str(moves[i]), str(postures[i]), f_tick, reactions[i], eff_ticks[i])
 
 	var frame_hit_events := []
 	var all_hits: Array = pending_sim.contacts
@@ -840,7 +922,11 @@ func _physics_process(delta: float) -> void:
 		cam_shake = maxf(cam_shake, float({"Guard Break": 0.28, "Parried Off-Balance": 0.18, "Clean Hit": 0.16}.get(hit.tier, 0.07)))
 		max_stop = maxf(max_stop, float({"Guard Break": 0.15, "Parried Off-Balance": 0.11, "Clean Hit": 0.10 if is_heavy_move else 0.08}.get(hit.tier, 0.05)))
 		_play_hit_sfx(hit.move, hit.tier, is_ko, struct_brk, w_splat)
-		fighters[target].pose(moves[target], postures[target], float(t_val), reactions[target], eff_ticks[target])
+		var screen_pt := Vector2(640.0, 260.0)
+		if arena.camera and DisplayServer.get_name() != "headless":
+			screen_pt = arena.camera.unproject_position(contact_pt)
+		hud.show_hitstop_dice(hit, screen_pt)
+		fighters[target].pose(str(moves[target]), str(postures[target]), float(maxi(2, int(state_ticks[target]))), reactions[target], eff_ticks[target])
 		frame_hit_events.append({
 			"contact_pt": contact_pt,
 			"tier": hit.tier,
@@ -867,13 +953,14 @@ func _physics_process(delta: float) -> void:
 		hitstop = 0.12
 		hitstop_max = 0.12
 
-	replay.record_tick(t_val, positions, postures, reactions, frame_hit_events)
+	replay.record_tick(t_val, positions, postures, reactions, frame_hit_events, state_ticks, moves)
 	for i in 2:
-		var mv: String = moves[i]
+		var mv: String = str(moves[i])
+		var f_tick := float(maxi(2, int(state_ticks[i])))
 		# 3D curved strike arc ribbon along real limb trajectory during active swing window
 		if mv in Beat.STRIKES and reactions[i] == "":
 			var c_tick: float = eff_ticks[i] if eff_ticks[i] > 1.0 else 20.0
-			if float(t_val) >= c_tick - 6.0 and float(t_val) <= c_tick + 3.0:
+			if f_tick >= c_tick - 6.0 and f_tick <= c_tick + 3.0:
 				var seg: Array = fighters[i].get_active_trail_segment(mv)
 				if seg.size() == 2:
 					var is_high: bool = bool(Beat.STRIKES[mv].get("high", false))
@@ -884,16 +971,9 @@ func _physics_process(delta: float) -> void:
 			var slide_dir := Vector3(beat.units[i].knockback_vel.x, 0.0, beat.units[i].knockback_vel.y)
 			vfx.skid_dust(fighters[i].position, slide_dir)
 		if mv in [Beat.STEP, "Left", "Right", Beat.ROLL, Beat.SLIDE, Beat.RUSH, Beat.SWEEP]:
-			if t_val == 4 or t_val == int(fighters[i].CLIP_MAP[mv].contact_tick):
+			if int(f_tick) == 4 or int(f_tick) == int(fighters[i].CLIP_MAP[mv].contact_tick):
 				vfx.dust(fighters[i].position)
-	# YOMI-style Hit-Cancel: return control early on Clean Hit / Guard Break instead of waiting out 45 ticks!
-	if beat.hit_cancel_ready and t_val >= 35 and int(beat.units[0].hp) > 0 and int(beat.units[1].hp) > 0:
-		arena.clear_cut()
-		vfx.clear_arcs()
-		log_text = "HIT CANCEL! Chain your next Move."
-		opening()
-		return
-	if t_val == 27 and pending_sim.contacts.is_empty():
+	if choreo_tick == trace.size() and pending_sim.contacts.is_empty():
 		describe()
 
 
