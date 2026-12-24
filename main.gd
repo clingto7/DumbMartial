@@ -34,6 +34,8 @@ var _insight_rng := RandomNumberGenerator.new()
 var _slow_tail := 0.0
 var _pending_slow_tail := 0.0
 var _pending_slow_scale := 1.0
+var replay_cinema_mode := true
+var _replay_cinema_timer := 0.0
 var choreo_tick := 0
 var choreo_hit_cursor := 0
 var hitstop := 0.0
@@ -245,12 +247,16 @@ func start_replay() -> void:
 	saved_result = phase
 	phase = "Replay"
 	Engine.time_scale = 1.0
+	_replay_cinema_timer = 0.0
 	_set_mouse_locked(true)
+	pixel_stage.clear_impact()
 	pixel_stage.set_slowmo(0.0)
+	vfx.clear_arcs()
 	sfx.set_slowmo(false)
 	arena.clear_cut()
 	hud.clear_result()
 	hud.clear_callout()
+	hud.set_combo_badge(0)
 	hud.set_telegraph("")
 	arena.set_telegraph(Vector2.ZERO, Vector2.RIGHT, "", false)
 	arena.set_player_preview(Vector2.ZERO, Vector2.RIGHT, "", false)
@@ -261,7 +267,10 @@ func start_replay() -> void:
 func _stop_replay() -> void:
 	replay.stop_playback()
 	phase = saved_result
+	_replay_cinema_timer = 0.0
 	_set_mouse_locked(false)
+	pixel_stage.clear_impact()
+	vfx.clear_arcs()
 	arena.clear_cut()
 	for fighter in fighters:
 		fighter.visual_offset = Vector3.ZERO
@@ -331,6 +340,7 @@ func start_fight() -> void:
 	hud.clear_callout()
 	hud.hide_dice_roll()
 	hud.hide_hitstop_dice()
+	hud.set_combo_badge(0)
 	hud.set_upgrade(run.upgrade)
 	replay.clear()
 	beat = run.beat
@@ -407,6 +417,7 @@ func opening() -> void:
 	arena.set_postures(beat.units)
 	hud.clear_callout()
 	hud.hide_dice_roll()
+	hud.set_combo_badge(int(beat.units[0].get("combo_count", 0)))
 	var custom_telegraph := ""
 	var fog_telegraph := false
 	if str(enemy_u.get("state", "READY")) == "HITSTUN":
@@ -741,8 +752,13 @@ func _process(_delta: float) -> void:
 func _step_replay(force_single: bool = false) -> void:
 	if replay.paused and not force_single:
 		return
+	if _replay_cinema_timer > 0.0:
+		_replay_cinema_timer = maxf(0.0, _replay_cinema_timer - (1.0 / 60.0))
+		if _replay_cinema_timer <= 0.0:
+			arena.clear_cut()
 	if not force_single:
-		replay._accum += replay.speed_mult
+		var eff_speed: float = replay.speed_mult * (0.32 if (replay_cinema_mode and _replay_cinema_timer > 0.0) else 1.0)
+		replay._accum += eff_speed
 		if replay._accum < 1.0:
 			return
 		replay._accum -= 1.0
@@ -759,20 +775,38 @@ func _step_replay(force_single: bool = false) -> void:
 	for i in 2:
 		fighters[i].position = Vector3(pos[i].x, 0.0, pos[i].y)
 		fighters[i].rotation.y = atan2(-facing[i].x, -facing[i].y)
-		fighters[i].pose(str(moves[i]), str(postures[i]), float(maxi(2, int(st_ticks[i]))), str(reacts[i]))
+		var f_tick := float(maxi(2, int(st_ticks[i])))
+		var mv: String = str(moves[i])
+		fighters[i].pose(mv, str(postures[i]), f_tick, str(reacts[i]))
 		fighters[i].set_flash(false)
+		if mv in Beat.STRIKES and str(reacts[i]) == "":
+			var c_tick := float(Beat.STRIKES[mv].tick)
+			if f_tick >= c_tick - 6.0 and f_tick <= c_tick + 3.0:
+				var seg: Array = fighters[i].get_active_trail_segment(mv)
+				if seg.size() == 2:
+					var is_high: bool = bool(Beat.STRIKES[mv].get("high", false))
+					var arc_col := (Color(0.28, 0.94, 1.0) if i == 0 else Color(1.0, 0.34, 0.26)) if is_high else Color(1.0, 0.78, 0.22)
+					vfx.record_arc(i, seg[0], seg[1], arc_col)
 	for hit_ev in frame.hits:
 		arena.trigger_impact(hit_ev.contact_pt, hit_ev.tier)
 		var r_tier := "KO" if bool(hit_ev.ko) else str(hit_ev.tier)
+		var combo_n := int(hit_ev.get("combo_count", 0))
+		var is_hl: bool = bool(hit_ev.get("highlight", false)) or r_tier == "Guard Break" or r_tier == "KO" or combo_n >= 3
 		vfx.burst(hit_ev.contact_pt, hit_ev.push_dir, r_tier)
-		if r_tier == "Guard Break" or r_tier == "KO":
+		if combo_n >= 2:
+			hud.set_combo_badge(combo_n)
+		if is_hl:
 			vfx.shockwave(Vector3(hit_ev.contact_pt.x, 0.02, hit_ev.contact_pt.z), Color("ff4a4a") if r_tier == "KO" else Color("ffd36b"))
-			pixel_stage.trigger_impact_flash(0.055, true, 0.14)
+			pixel_stage.trigger_impact_flash(0.058, true, 0.15)
+			hud.pulse_speed_lines(1.0)
+			if replay_cinema_mode:
+				arena.set_cut(-0.42 if (int(frame.beat_idx) % 2 == 0) else 0.42, -0.05, 3.35, 23.0)
+				_replay_cinema_timer = 0.38
 		elif r_tier == "Clean Hit":
 			pixel_stage.trigger_impact_flash(0.028, false, 0.08)
-		arena.punch_camera(hit_ev.push_dir, hit_ev.push_mag * 0.8, -3.0 if hit_ev.tier == "Guard Break" else -1.4)
-		_play_hit_sfx(str(hit_ev.get("move", Beat.JAB)), hit_ev.tier, hit_ev.ko)
-	var state_tag := "PAUSED · STEP" if replay.paused else "x%.2f" % replay.speed_mult
+		arena.punch_camera(hit_ev.push_dir, hit_ev.push_mag * 0.85, -3.5 if is_hl else -1.4)
+		_play_hit_sfx(str(hit_ev.get("move", Beat.JAB)), hit_ev.tier, hit_ev.ko, false, bool(hit_ev.get("wall_splat", false)), combo_n)
+	var state_tag := "PAUSED · STEP" if replay.paused else ("CINEMA · x%.2f" % replay.speed_mult if replay_cinema_mode else "x%.2f" % replay.speed_mult)
 	hud.refresh(beat.units, run.fight, int(frame.beat_idx) + 1, "REPLAY %s  ·  BEAT %d/%d" % [state_tag, int(frame.beat_idx) + 1, int(frame.beat_total)], false, true)
 
 
@@ -893,19 +927,23 @@ func _physics_process(delta: float) -> void:
 		var is_heavy_move: bool = hit.move in [Beat.CROSS, Beat.HOOK, Beat.ROUNDHOUSE, Beat.SWEEP, Beat.RUSH]
 		var struct_brk: bool = bool(hit.get("structure_break", false))
 		var w_splat: bool = bool(hit.get("wall_splat", false))
+		var combo_n: int = int(hit.get("combo_count", 0))
+		var momentum_bonus: float = clampf(float(maxi(0, combo_n - 1)), 0.0, 4.0)
+		if hit.attacker == 0:
+			hud.set_combo_badge(combo_n)
 		if hit.tier in ["Guard Break", "Clean Hit"] or w_splat or is_ko:
-			hud.pulse_speed_lines(1.0 if hit.tier == "Guard Break" or is_ko else 0.78)
-		# Sakuga impact flash + chromatic pulse
-		if hit.tier == "Guard Break" or struct_brk or is_ko:
+			hud.pulse_speed_lines(1.0 if hit.tier == "Guard Break" or is_ko or combo_n >= 3 else 0.78)
+		# Momentum escalation: tighter camera zoom + stronger hitstop & Sakuga flash as combo climbs!
+		if hit.tier == "Guard Break" or struct_brk or is_ko or combo_n >= 3:
 			pixel_stage.trigger_impact_flash(0.062, true, 0.16)
 			sfx.duck_pulse(0.11)
 			_pending_slow_tail = 0.20
 			_pending_slow_scale = 0.38
 		elif hit.tier == "Clean Hit":
 			pixel_stage.trigger_impact_flash(0.032, false, 0.09)
-			if is_heavy_move:
+			if is_heavy_move or combo_n >= 2:
 				sfx.duck_pulse(0.08)
-				_pending_slow_tail = 0.11
+				_pending_slow_tail = 0.11 + 0.03 * momentum_bonus
 				_pending_slow_scale = 0.56
 		if w_splat:
 			vfx.shockwave(Vector3(def_pos.x, 0.04, def_pos.z), Color("ff5a1f"))
@@ -916,12 +954,13 @@ func _physics_process(delta: float) -> void:
 		shake_target = target
 		shake_dir = impulse_dir
 
-		var fov_kick := -4.8 if hit.tier == "Guard Break" else (-2.6 if hit.tier == "Clean Hit" else -0.8)
+		var fov_kick := (-4.8 if hit.tier == "Guard Break" else (-2.6 if hit.tier == "Clean Hit" else -0.8)) - momentum_bonus * 0.9
 		var roll_deg := 3.2 if hit.tier == "Guard Break" else (1.8 if hit.tier == "Parried Off-Balance" else 1.2)
-		arena.punch_camera(impulse_dir, push_mag, fov_kick, roll_deg if hit.attacker == 0 else -roll_deg)
-		cam_shake = maxf(cam_shake, float({"Guard Break": 0.28, "Parried Off-Balance": 0.18, "Clean Hit": 0.16}.get(hit.tier, 0.07)))
-		max_stop = maxf(max_stop, float({"Guard Break": 0.15, "Parried Off-Balance": 0.11, "Clean Hit": 0.10 if is_heavy_move else 0.08}.get(hit.tier, 0.05)))
-		_play_hit_sfx(hit.move, hit.tier, is_ko, struct_brk, w_splat)
+		arena.punch_camera(impulse_dir, push_mag * (1.0 + momentum_bonus * 0.12), fov_kick, roll_deg if hit.attacker == 0 else -roll_deg)
+		cam_shake = maxf(cam_shake, float({"Guard Break": 0.28, "Parried Off-Balance": 0.18, "Clean Hit": 0.16}.get(hit.tier, 0.07)) + momentum_bonus * 0.02)
+		var base_stop := float({"Guard Break": 0.15, "Parried Off-Balance": 0.11, "Clean Hit": 0.10 if is_heavy_move else 0.08}.get(hit.tier, 0.05))
+		max_stop = maxf(max_stop, minf(0.18, base_stop + momentum_bonus * 0.015))
+		_play_hit_sfx(hit.move, hit.tier, is_ko, struct_brk, w_splat, combo_n)
 		var screen_pt := Vector2(640.0, 260.0)
 		if arena.camera and DisplayServer.get_name() != "headless":
 			screen_pt = arena.camera.unproject_position(contact_pt)
@@ -934,6 +973,9 @@ func _physics_process(delta: float) -> void:
 			"push_dir": impulse_dir,
 			"push_mag": push_mag,
 			"ko": is_ko,
+			"combo_count": combo_n,
+			"wall_splat": w_splat,
+			"highlight": (hit.tier == "Guard Break" or is_ko or struct_brk or w_splat or combo_n >= 3),
 		})
 	if triggered:
 		hitstop = max_stop
@@ -964,7 +1006,12 @@ func _physics_process(delta: float) -> void:
 				var seg: Array = fighters[i].get_active_trail_segment(mv)
 				if seg.size() == 2:
 					var is_high: bool = bool(Beat.STRIKES[mv].get("high", false))
+					var c_lvl := int(beat.units[i].get("combo_count", 0))
 					var arc_col := (Color(0.28, 0.94, 1.0) if i == 0 else Color(1.0, 0.34, 0.26)) if is_high else Color(1.0, 0.78, 0.22)
+					if i == 0 and c_lvl >= 3:
+						arc_col = Color(1.0, 0.36, 0.16)
+					elif i == 0 and c_lvl == 2:
+						arc_col = Color(1.0, 0.84, 0.26)
 					vfx.record_arc(i, seg[0], seg[1], arc_col)
 		# Continuous skid dust while sliding from real knockback
 		if float(kb_speeds[i]) > 0.045 and (t_val % 2 == 0):
@@ -977,16 +1024,19 @@ func _physics_process(delta: float) -> void:
 		describe()
 
 
-func _play_hit_sfx(move_name: String, tier: String, is_ko: bool, struct_break: bool = false, wall_splat: bool = false) -> void:
+func _play_hit_sfx(move_name: String, tier: String, is_ko: bool, struct_break: bool = false, wall_splat: bool = false, combo_count: int = 0) -> void:
 	var is_heavy: bool = move_name in [Beat.CROSS, Beat.HOOK, Beat.ROUNDHOUSE, Beat.SWEEP, Beat.RUSH]
+	var pitch_boost := 1.0 + clampf(float(maxi(0, combo_count - 1)) * 0.08, 0.0, 0.36)
 	match tier:
 		"Guard Break":
-			sfx.play("hit_bone_crack", 1.0, -1.0)
+			sfx.play("hit_bone_crack", pitch_boost, -1.0)
 			sfx.play("guard_break", 1.0, -2.5)
 		"Parried Off-Balance":
 			sfx.play("parry", 1.0, -2.5)
 		"Clean Hit":
-			sfx.play("hit_heavy" if is_heavy else "hit_light", 1.0, -1.5 if is_heavy else -2.5)
+			sfx.play("hit_heavy" if is_heavy else "hit_light", pitch_boost, -1.5 if is_heavy else -2.5)
+			if combo_count >= 3:
+				sfx.play("hit_heavy", 0.92, -4.5)
 		_:
 			sfx.play("graze", 1.0, -5.0)
 	if struct_break:

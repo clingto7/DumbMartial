@@ -128,6 +128,12 @@ var _clash_dice_tier: Label
 var _clash_dice_timer := 0.0
 var _clash_dice_max := 0.65
 
+# Momentum Combo Escalation badge
+var _combo_box: Panel
+var _combo_label: Label
+var _combo_pop_t := 0.0
+var _combo_value := 0
+
 var _stage_card_box: ColorRect
 var _stage_card_label: Label
 var _stage_card_timer := 0.0
@@ -266,6 +272,12 @@ func _build_dice_widget() -> void:
 	_clash_dice_tier = _label_in(_clash_dice_root, Rect2(86, 10, 166, 22), "", 14, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_clash_dice_text = _label_in(_clash_dice_root, Rect2(86, 34, 166, 20), "", 11, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 
+	# Momentum Combo Escalation badge (top-left under P1 bar)
+	_combo_box = _styled_panel(_combat_root, Rect2(32, 122, 232, 38), _panel_style(Color("#121722e4"), GOLD, 2, 3))
+	_combo_box.pivot_offset = Vector2(116, 19)
+	_combo_box.visible = false
+	_combo_label = _label_in(_combo_box, Rect2(0, 0, 232, 38), "", 16, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+
 
 func _set_die_face(die_idx: int, value: int) -> void:
 	var v := clampi(value, 1, 6)
@@ -348,6 +360,22 @@ func hide_hitstop_dice() -> void:
 	_clash_dice_timer = 0.0
 	if _clash_dice_root:
 		_clash_dice_root.visible = false
+
+
+func set_combo_badge(combo_count: int) -> void:
+	_combo_value = maxi(0, combo_count)
+	if not _combo_box:
+		return
+	if _combo_value < 2:
+		_combo_box.visible = false
+		return
+	var tier_tag := "MOMENTUM" if _combo_value == 2 else ("ON FIRE!" if _combo_value == 3 else "OVERDRIVE!")
+	var col := GOLD if _combo_value == 2 else (AMBER if _combo_value == 3 else CORAL)
+	_combo_label.text = "%d HIT  ·  %s" % [_combo_value, tier_tag]
+	_combo_label.add_theme_color_override("font_color", col)
+	_combo_box.scale = Vector2.ONE * 1.28
+	_combo_pop_t = 0.22
+	_combo_box.visible = true
 
 
 func _build_title_screen() -> void:
@@ -678,6 +706,11 @@ func step_fx(delta: float) -> void:
 		_clash_dice_root.modulate.a = clampf((1.0 - prog) * 3.0, 0.0, 1.0)
 		if _clash_dice_timer <= 0.0:
 			_clash_dice_root.visible = false
+
+	if _combo_pop_t > 0.0 and _combo_box:
+		_combo_pop_t = maxf(0.0, _combo_pop_t - delta)
+		var cp := clampf(_combo_pop_t / 0.22, 0.0, 1.0)
+		_combo_box.scale = Vector2.ONE * lerpf(1.0, 1.28, cp)
 
 	if _dice_active:
 		_dice_elapsed += delta
