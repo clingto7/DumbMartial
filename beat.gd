@@ -106,6 +106,9 @@ func _init(seed_value: int = 1) -> void:
 			"posture": "Stable",
 			"stance": "ORTHODOX",
 			"pos": Vector2(-0.86 if i == 0 else 0.86, 0),
+			"knockback_vel": Vector2.ZERO,
+			"kb_offset": Vector2.ZERO,
+			"wall_splatted": false,
 			"move": "",
 			"bonus": 0,
 			"move_bonuses": {},
@@ -156,6 +159,9 @@ func begin() -> void:
 	for i in 2:
 		var u: Dictionary = units[i]
 		u.start = u.pos
+		u.knockback_vel = Vector2.ZERO
+		u.kb_offset = Vector2.ZERO
+		u.wall_splatted = false
 		u.evaded_last = bool(u.get("evaded_next", false))
 		u.evaded_next = false
 		u.ducked_high = false
@@ -255,7 +261,28 @@ func advance() -> void:
 			delta = u.facing * clampf((distance - 1.2) * 0.5, 0, 1.5) * move_scale
 		elif u.move in [RUSH, SLIDE]:
 			delta = u.facing * clampf((distance - 1.15) * 0.72, 0.25, 1.35) * move_scale
-		u.pos = (u.start + delta * t).clamp(-LIMIT, LIMIT)
+		var kb_vel: Vector2 = u.get("knockback_vel", Vector2.ZERO)
+		var kb_off: Vector2 = u.get("kb_offset", Vector2.ZERO)
+		if kb_vel.length_squared() > 0.00001:
+			kb_off += kb_vel
+			kb_vel *= 0.78
+			if kb_vel.length() < 0.004:
+				kb_vel = Vector2.ZERO
+		var next_pos: Vector2 = (u.start + delta * t + kb_off).clamp(-LIMIT, LIMIT)
+		# Dynamic Wall-Splat during knockback slide into arena boundary
+		if kb_vel.length() > 0.035 and not bool(u.get("wall_splatted", false)) and is_wall_splat_zone(next_pos):
+			u.wall_splatted = true
+			u.hp = maxi(0, int(u.hp) - 1)
+			u.posture = "Off-Balance"
+			var bounce := -kb_vel.normalized()
+			kb_off += bounce * 0.42
+			kb_vel = bounce * 0.11
+			next_pos = (u.start + delta * t + kb_off).clamp(-LIMIT, LIMIT)
+			if not contacts.is_empty():
+				contacts[-1]["wall_splat"] = true
+		u.kb_offset = kb_off
+		u.knockback_vel = kb_vel
+		u.pos = next_pos
 
 
 func preview_endpoint(i: int, move_name: String) -> Vector2:
@@ -546,6 +573,7 @@ func resolve_tick(hits: Array) -> void:
 			attacker.posture = "Off-Balance"
 			attacker.structure = int(attacker.get("structure", 0)) + 40
 			defender.structure = maxi(0, int(defender.get("structure", 0)) - 15)
+			attacker.knockback_vel = -attacker.facing * 0.105
 			if int(attacker.structure) >= MAX_STRUCTURE:
 				attacker.structure = 0
 				attacker.hp = maxi(0, int(attacker.hp) - 1)
@@ -559,6 +587,12 @@ func resolve_tick(hits: Array) -> void:
 			var stale_struct := maxf(0.55, 1.0 - 0.15 * float(repeats))
 			hit["stale_push"] = stale_push
 			hit["stale_repeats"] = repeats
+
+			var base_kb := float({"Guard Break": 0.24, "Clean Hit": 0.135, "Graze/Exchange": 0.045}.get(hit.tier, 0.045))
+			var push_dir_2d: Vector2 = attacker.pos.direction_to(defender.pos)
+			if push_dir_2d == Vector2.ZERO:
+				push_dir_2d = attacker.facing
+			defender.knockback_vel = push_dir_2d * (base_kb * stale_push)
 
 			var s_gain := 22
 			if hit.tier == "Guard Break":
@@ -574,6 +608,7 @@ func resolve_tick(hits: Array) -> void:
 				defender.posture = "Off-Balance"
 				defender.hp = maxi(0, int(defender.hp) - 1)
 				hit["structure_break"] = true
+				defender.knockback_vel = push_dir_2d * (0.26 * stale_push)
 			elif defender.move != HASTY and defender.posture != "Off-Balance":
 				if not (defender.move == GUARD and "iron_root" in defender.get("relics", [])):
 					if hit.posture == "Off-Balance" and int(defender.get("grit", 2)) >= 4 and not bool(defender.get("poise_used", false)):
@@ -584,13 +619,16 @@ func resolve_tick(hits: Array) -> void:
 			# Hit-Cancel window opens on Clean Hit / Guard Break so attacker can chain immediately!
 			if i == 0 and hit.tier in ["Clean Hit", "Guard Break"] and int(defender.hp) > 0:
 				hit_cancel_ready = true
-			# Wall-Splat: knocking a foe back into the arena boundary deals +1 Pip and forces Off-Balance.
-			if hit.tier in ["Clean Hit", "Guard Break"] and is_wall_splat_zone(defender.pos):
+			# Wall-Splat: knocking a foe already at the arena boundary deals +1 Pip and bounces back.
+			if hit.tier in ["Clean Hit", "Guard Break"] and not bool(defender.get("wall_splatted", false)) and is_wall_splat_zone(defender.pos):
+				defender.wall_splatted = true
 				hit["wall_splat"] = true
 				defender.hp = maxi(0, int(defender.hp) - 1)
 				defender.posture = "Off-Balance"
-				var bounce_dir: Vector2 = attacker.facing * -0.55
-				defender.pos = (defender.pos + bounce_dir).clamp(-LIMIT, LIMIT)
+				var bounce_dir: Vector2 = -push_dir_2d
+				defender.kb_offset = defender.get("kb_offset", Vector2.ZERO) + bounce_dir * 0.55
+				defender.knockback_vel = bounce_dir * 0.11
+				defender.pos = (defender.pos + bounce_dir * 0.55).clamp(-LIMIT, LIMIT)
 		if int(defender.hp) == 0:
 			resolved[1 - i] = true
 		if int(attacker.hp) == 0:
@@ -635,6 +673,7 @@ func simulate_beat(player_move: String, enemy_move: String) -> Dictionary:
 	var start_positions := [units[0].pos, units[1].pos]
 	var facing_dirs := [units[0].facing, units[1].facing]
 	var trace := []
+	var prev_splatted := [false, false]
 	for _t in 45:
 		advance()
 		var hits := []
@@ -644,31 +683,26 @@ func simulate_beat(player_move: String, enemy_move: String) -> Dictionary:
 		note_evasions(hits)
 		if hits:
 			resolve_tick(hits)
+		var splat_now := -1
+		for i in 2:
+			var sp := bool(units[i].get("wall_splatted", false))
+			if sp and not prev_splatted[i]:
+				splat_now = i
+				prev_splatted[i] = true
 		trace.append({
 			"tick": elapsed,
 			"pos": [units[0].pos, units[1].pos],
 			"postures": [units[0].posture, units[1].posture],
+			"kb_speed": [units[0].knockback_vel.length(), units[1].knockback_vel.length()],
+			"wall_splat": splat_now,
 			"hit_count": contacts.size(),
 		})
 	last_outcome_code = classify_outcome()
 	# Reset combo move scaling when no hit lands on the Exchange.
 	if contacts.is_empty():
 		combo_moves_used = [[], []]
-	# Multi-beat Exchange follow-through clip cue (setup -> clash -> payoff).
+	# Real combo follow-ups belong to Hit-Cancel / Continuous Timeline rather than fake visual-only clips.
 	var follow_clips := ["", ""]
-	match last_outcome_code:
-		"GUARD_BREAK", "KO":
-			if not contacts.is_empty():
-				var a_idx: int = int(contacts[0].attacker)
-				follow_clips[a_idx] = ROUNDHOUSE
-		"CLEAN_HIT", "DUCK_COUNTER":
-			if not contacts.is_empty():
-				var a_idx2: int = int(contacts[0].attacker)
-				follow_clips[a_idx2] = ELBOW
-		"PARRIED":
-			if not contacts.is_empty():
-				var d_idx: int = 1 - int(contacts[0].attacker)
-				follow_clips[d_idx] = FLURRY
 	return {
 		"outcome_code": last_outcome_code,
 		"player_exec": exec0,

@@ -27,8 +27,9 @@ var intent := ""
 
 var pending_sim: Dictionary = {}
 var _pre_clash_units: Array = []
-var _follow_fired := [false, false]
 var _slow_tail := 0.0
+var _pending_slow_tail := 0.0
+var _pending_slow_scale := 1.0
 var choreo_tick := 0
 var choreo_hit_cursor := 0
 var hitstop := 0.0
@@ -126,6 +127,7 @@ func show_title() -> void:
 	Engine.time_scale = 1.0
 	_set_mouse_locked(false)
 	pixel_stage.set_slowmo(0.0)
+	pixel_stage.clear_impact()
 	sfx.set_slowmo(false)
 	sfx.set_pulse(false)
 	arena.clear_cut()
@@ -290,7 +292,10 @@ func restart() -> void:
 	selected_move = 0
 	pending_sim = {}
 	_slow_tail = 0.0
+	_pending_slow_tail = 0.0
+	_pending_slow_scale = 1.0
 	Engine.time_scale = 1.0
+	pixel_stage.clear_impact()
 	arena.clear_cut()
 	arena.reset_camera()
 	arena.impact_timer = 0.0
@@ -354,7 +359,9 @@ func opening() -> void:
 	shake_target = -1
 	pending_sim = {}
 	arena.clear_cut()
+	pixel_stage.clear_impact()
 	pixel_stage.set_slowmo(0.55)
+	vfx.clear_arcs()
 	sfx.set_slowmo(true)
 	sfx.play("slowmo_dive", 1.0, -9.0)
 	for i in 2:
@@ -569,28 +576,31 @@ func _begin_choreography() -> void:
 	phase = "Choreography"
 	choreo_tick = 0
 	choreo_hit_cursor = 0
-	_follow_fired = [false, false]
 	_slow_tail = 0.0
+	_pending_slow_tail = 0.0
+	_pending_slow_scale = 1.0
 	reactions = ["", ""]
+	pixel_stage.clear_impact()
 	pixel_stage.set_slowmo(0.0)
+	vfx.clear_arcs()
 	sfx.set_slowmo(false)
 
 	var code: String = str(pending_sim.get("outcome_code", "NEUTRAL"))
 	var moves: Array = pending_sim.moves
 	_play_move_whoosh(moves[0])
 
-	# Result-bound dramatic camera cuts
+	# Result-bound dramatic camera cuts (tighter, punchier framing)
 	match code:
 		"KO", "GUARD_BREAK":
-			arena.set_cut(-0.32, 0.08, 4.4, 24.0)
+			arena.set_cut(-0.34, 0.06, 3.65, 24.5)
 		"PARRIED":
-			arena.set_cut(0.36, 0.04, 4.7, 26.0)
+			arena.set_cut(0.36, 0.04, 3.95, 26.0)
 		"DUCK_COUNTER":
-			arena.set_cut(0.18, -0.10, 4.8, 26.5)
+			arena.set_cut(0.20, -0.10, 4.05, 26.5)
 		"CLEAN_HIT", "TRADE":
-			arena.set_cut(-0.20, 0.05, 4.9, 26.5)
+			arena.set_cut(-0.20, 0.04, 4.15, 26.5)
 		"FUMBLE":
-			arena.set_cut(0.28, 0.14, 5.4, 29.0)
+			arena.set_cut(0.28, 0.14, 4.65, 28.5)
 		_:
 			arena.clear_cut()
 
@@ -628,18 +638,19 @@ func _process(_delta: float) -> void:
 		arena.frame_fighters(fighters[0].position, fighters[1].position, false, 0.0, wall_dt, true)
 		return
 
-	cam_shake = maxf(0.0, cam_shake - wall_dt * 1.35)
+	cam_shake = maxf(0.0, cam_shake - wall_dt * 1.45)
 	arena.step_vfx(wall_dt)
 	vfx.step(wall_dt)
 	hud.step_fx(wall_dt)
+	pixel_stage.step(wall_dt)
 
 	if phase == "DiceRoll" and not hud.is_dice_rolling():
 		_begin_choreography()
 
 	if hitstop <= 0.0:
 		for fighter in fighters:
-			fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 9.0, 0.0, 1.0))
-	if _slow_tail > 0.0:
+			fighter.visual_offset = fighter.visual_offset.lerp(Vector3.ZERO, clampf(wall_dt * 16.0, 0.0, 1.0))
+	if _slow_tail > 0.0 and hitstop <= 0.0:
 		_slow_tail = maxf(0.0, _slow_tail - wall_dt)
 		if _slow_tail <= 0.0:
 			Engine.time_scale = 1.0
@@ -679,8 +690,11 @@ func _step_replay(force_single: bool = false) -> void:
 		vfx.burst(hit_ev.contact_pt, hit_ev.push_dir, r_tier)
 		if r_tier == "Guard Break" or r_tier == "KO":
 			vfx.shockwave(Vector3(hit_ev.contact_pt.x, 0.02, hit_ev.contact_pt.z), Color("ff4a4a") if r_tier == "KO" else Color("ffd36b"))
-		arena.punch_camera(hit_ev.push_dir, hit_ev.push_mag * 0.6, -2.5 if hit_ev.tier == "Guard Break" else 0.0)
-		_play_tier_sfx(hit_ev.tier, hit_ev.ko)
+			pixel_stage.trigger_impact_flash(0.055, true, 0.14)
+		elif r_tier == "Clean Hit":
+			pixel_stage.trigger_impact_flash(0.028, false, 0.08)
+		arena.punch_camera(hit_ev.push_dir, hit_ev.push_mag * 0.8, -3.0 if hit_ev.tier == "Guard Break" else -1.4)
+		_play_hit_sfx(str(hit_ev.get("move", Beat.JAB)), hit_ev.tier, hit_ev.ko)
 	var state_tag := "PAUSED · STEP" if replay.paused else "x%.2f" % replay.speed_mult
 	hud.refresh(beat.units, run.fight, int(frame.beat_idx) + 1, "REPLAY %s  ·  BEAT %d/%d" % [state_tag, int(frame.beat_idx) + 1, int(frame.beat_total)], false, true)
 
@@ -692,19 +706,32 @@ func _physics_process(delta: float) -> void:
 	if phase != "Choreography":
 		return
 	if hitstop > 0.0:
-		hitstop -= delta
+		var raw_dt := delta / maxf(Engine.time_scale, 0.05)
+		hitstop -= raw_dt
 		if shake_target >= 0 and hitstop_max > 0.0:
-			var vib := sin((hitstop / hitstop_max) * PI * 6.0) * 0.06 * (hitstop / hitstop_max)
+			var prog := clampf(hitstop / hitstop_max, 0.0, 1.0)
+			var vib := sin(prog * PI * 7.0) * 0.055 * prog
 			fighters[shake_target].visual_offset = shake_dir * vib
+			fighters[shake_target].rig_root.position = fighters[shake_target].visual_offset
 		if hitstop <= 0.0:
 			shake_target = -1
 			for fighter in fighters:
+				fighter.visual_offset = Vector3.ZERO
+				if fighter.rig_root:
+					fighter.rig_root.position = Vector3.ZERO
 				fighter.set_flash(false)
+				fighter.set_hit_modifier_paused(false)
+			if _pending_slow_tail > 0.0:
+				Engine.time_scale = _pending_slow_scale
+				_slow_tail = _pending_slow_tail
+				_pending_slow_tail = 0.0
+				_pending_slow_scale = 1.0
 		return
 
 	var trace: Array = pending_sim.get("trace", [])
 	if choreo_tick >= trace.size():
 		arena.clear_cut()
+		vfx.clear_arcs()
 		var result: String = run.outcome()
 		if result.is_empty():
 			opening()
@@ -720,19 +747,30 @@ func _physics_process(delta: float) -> void:
 	var positions: Array = snap.pos
 	var moves: Array = pending_sim.moves
 	var postures: Array = snap.postures
+	var kb_speeds: Array = snap.get("kb_speed", [0.0, 0.0])
+	var splat_now: int = int(snap.get("wall_splat", -1))
 	choreo_tick += 1
+
+	var eff_ticks := [
+		float(beat.effective_tick(0, moves[0])),
+		float(beat.effective_tick(1, moves[1])),
+	]
 
 	for i in 2:
 		var p_vec := Vector3(positions[i].x, 0.0, positions[i].y)
-		# Motion Warping: smoothly nudge attacker slightly toward defender on contact beats so hits look planted.
+		# Smooth Motion Warp synced to real effective_tick (ramps in, holds through impact, eases out with zero snap-back).
 		var mv_warp: String = moves[i]
-		if mv_warp in Beat.STRIKES and pending_sim.contacts.size() > 0:
+		if mv_warp in Beat.STRIKES and pending_sim.contacts.size() > 0 and reactions[i] == "":
 			var other := Vector3(positions[1 - i].x, 0.0, positions[1 - i].y)
 			var dist := p_vec.distance_to(other)
-			if dist > 1.32 and dist < 2.15 and t_val <= 20:
-				var pull := clampf(float(t_val) / 18.0, 0.0, 1.0) * minf(dist - 1.28, 0.34)
+			var c_tick: float = eff_ticks[i] if eff_ticks[i] > 1.0 else 20.0
+			if dist > 1.24 and dist < 2.15 and float(t_val) <= c_tick + 14.0:
+				var w_in := smoothstep(2.0, c_tick, float(t_val))
+				var w_out := 1.0 - smoothstep(c_tick + 5.0, c_tick + 14.0, float(t_val))
+				var pull := w_in * w_out * minf(dist - 1.20, 0.34)
 				p_vec += (other - p_vec).normalized() * pull
 		fighters[i].position = p_vec
+		fighters[i].pose(moves[i], postures[i], float(t_val), reactions[i], eff_ticks[i])
 
 	var frame_hit_events := []
 	var all_hits: Array = pending_sim.contacts
@@ -749,48 +787,64 @@ func _physics_process(delta: float) -> void:
 		if int(beat.units[hit.attacker].hp) == 0:
 			reactions[hit.attacker] = "KO"
 		fighters[target].set_flash(true, vfx_tier)
+		fighters[target].set_hit_modifier_paused(true)
+		fighters[hit.attacker].set_hit_modifier_paused(true)
 
 		var atk_pos: Vector3 = fighters[hit.attacker].position
 		var def_pos: Vector3 = fighters[1 - hit.attacker].position
-		var contact_y := 1.28 if Beat.STRIKES[hit.move].get("high", false) else (0.42 if hit.move in [Beat.SWEEP, Beat.SLIDE] else 0.96)
-		var contact_pt := (atk_pos + def_pos) * 0.5 + Vector3(0.0, contact_y, 0.0)
+		var high_hit: bool = bool(Beat.STRIKES[hit.move].get("high", false))
+		var contact_pt: Vector3 = fighters[hit.attacker].get_strike_contact_point(hit.move, fighters[1 - hit.attacker], high_hit)
 		arena.trigger_impact(contact_pt, hit.tier)
 
 		var push_dir := (def_pos - atk_pos)
 		push_dir.y = 0.0
 		if push_dir.length() > 0.001:
 			push_dir = push_dir.normalized()
-		var push_mag := float({"Guard Break": 1.05, "Clean Hit": 0.58, "Parried Off-Balance": 0.42}.get(hit.tier, 0.18)) * float(hit.get("stale_push", 1.0))
+		var push_mag := float({"Guard Break": 0.65, "Clean Hit": 0.42, "Parried Off-Balance": 0.36}.get(hit.tier, 0.16)) * float(hit.get("stale_push", 1.0))
 		var impulse_dir := -push_dir if hit.tier == "Parried Off-Balance" else push_dir
-		var high_hit: bool = bool(Beat.STRIKES[hit.move].get("high", false))
-		var imp_str := float({"Guard Break": 1.35, "Clean Hit": 0.95, "Parried Off-Balance": 0.85}.get(hit.tier, 0.45))
+		# Layered reaction: full procedural snap on Graze/Parry, subtle amplification over Mixamo clip on Clean Hit/Guard Break
+		var imp_str := float({"Guard Break": 0.55, "Clean Hit": 0.48, "Parried Off-Balance": 0.85, "Graze/Exchange": 0.72}.get(hit.tier, 0.45))
 		fighters[target].apply_hit_impulse(impulse_dir, imp_str, high_hit)
 		vfx.burst(contact_pt, impulse_dir, vfx_tier)
-		vfx.dust(def_pos, 4 if hit.tier == "Guard Break" else 2)
-		if hit.tier in ["Guard Break", "Clean Hit"] or bool(hit.get("wall_splat", false)) or is_ko:
-			hud.pulse_speed_lines(1.0 if hit.tier == "Guard Break" or is_ko else 0.72)
-		if hit.tier == "Guard Break" or bool(hit.get("structure_break", false)) or is_ko:
-			Engine.time_scale = 0.42
-			_slow_tail = 0.16
-		if bool(hit.get("wall_splat", false)):
+		vfx.dust(def_pos, 5 if hit.tier == "Guard Break" else 2)
+
+		var is_heavy_move: bool = hit.move in [Beat.CROSS, Beat.HOOK, Beat.ROUNDHOUSE, Beat.SWEEP, Beat.RUSH]
+		var struct_brk: bool = bool(hit.get("structure_break", false))
+		var w_splat: bool = bool(hit.get("wall_splat", false))
+		if hit.tier in ["Guard Break", "Clean Hit"] or w_splat or is_ko:
+			hud.pulse_speed_lines(1.0 if hit.tier == "Guard Break" or is_ko else 0.78)
+		# Sakuga impact flash + chromatic pulse
+		if hit.tier == "Guard Break" or struct_brk or is_ko:
+			pixel_stage.trigger_impact_flash(0.062, true, 0.16)
+			sfx.duck_pulse(0.11)
+			_pending_slow_tail = 0.20
+			_pending_slow_scale = 0.38
+		elif hit.tier == "Clean Hit":
+			pixel_stage.trigger_impact_flash(0.032, false, 0.09)
+			if is_heavy_move:
+				sfx.duck_pulse(0.08)
+				_pending_slow_tail = 0.11
+				_pending_slow_scale = 0.56
+		if w_splat:
 			vfx.shockwave(Vector3(def_pos.x, 0.04, def_pos.z), Color("ff5a1f"))
-			arena.punch_camera(-impulse_dir, 0.34, -4.5, 3.2)
+			arena.punch_camera(-impulse_dir, 0.42, -5.0, 3.6)
 			max_stop = maxf(max_stop, 0.16)
 		if vfx_tier == "Guard Break" or vfx_tier == "KO":
 			vfx.shockwave(Vector3(def_pos.x, 0.02, def_pos.z), Color("ff4a4a") if vfx_tier == "KO" else Color("ffd36b"))
-		fighters[target].visual_offset = impulse_dir * push_mag
 		shake_target = target
 		shake_dir = impulse_dir
 
-		var fov_kick := -4.0 if hit.tier == "Guard Break" else (-2.0 if hit.tier == "Clean Hit" else 0.0)
-		var roll_deg := 2.6 if hit.tier == "Guard Break" else (1.6 if hit.tier == "Parried Off-Balance" else 1.0)
-		arena.punch_camera(impulse_dir, push_mag * 0.85, fov_kick, roll_deg if hit.attacker == 0 else -roll_deg)
-		cam_shake = maxf(cam_shake, float({"Guard Break": 0.26, "Parried Off-Balance": 0.18, "Clean Hit": 0.16}.get(hit.tier, 0.08)))
-		max_stop = maxf(max_stop, float({"Guard Break": 0.15, "Parried Off-Balance": 0.11, "Clean Hit": 0.10}.get(hit.tier, 0.05)))
-		_play_tier_sfx(hit.tier, is_ko)
+		var fov_kick := -4.8 if hit.tier == "Guard Break" else (-2.6 if hit.tier == "Clean Hit" else -0.8)
+		var roll_deg := 3.2 if hit.tier == "Guard Break" else (1.8 if hit.tier == "Parried Off-Balance" else 1.2)
+		arena.punch_camera(impulse_dir, push_mag, fov_kick, roll_deg if hit.attacker == 0 else -roll_deg)
+		cam_shake = maxf(cam_shake, float({"Guard Break": 0.28, "Parried Off-Balance": 0.18, "Clean Hit": 0.16}.get(hit.tier, 0.07)))
+		max_stop = maxf(max_stop, float({"Guard Break": 0.15, "Parried Off-Balance": 0.11, "Clean Hit": 0.10 if is_heavy_move else 0.08}.get(hit.tier, 0.05)))
+		_play_hit_sfx(hit.move, hit.tier, is_ko, struct_brk, w_splat)
+		fighters[target].pose(moves[target], postures[target], float(t_val), reactions[target], eff_ticks[target])
 		frame_hit_events.append({
 			"contact_pt": contact_pt,
 			"tier": hit.tier,
+			"move": hit.move,
 			"push_dir": impulse_dir,
 			"push_mag": push_mag,
 			"ko": is_ko,
@@ -801,37 +855,41 @@ func _physics_process(delta: float) -> void:
 		arena.set_postures(beat.units)
 		describe()
 
+	# Dynamic Wall-Splat during knockback slide
+	if splat_now >= 0 and not triggered:
+		var sp_pos: Vector3 = fighters[splat_now].position
+		vfx.shockwave(Vector3(sp_pos.x, 0.04, sp_pos.z), Color("ff5a1f"))
+		vfx.burst(sp_pos + Vector3(0.0, 0.95, 0.0), -shake_dir, "Guard Break")
+		pixel_stage.trigger_impact_flash(0.055, true, 0.14)
+		arena.punch_camera(-shake_dir, 0.40, -4.5, 3.0)
+		sfx.play("hit_wall_splat", 1.0, -1.5)
+		hud.pulse_speed_lines(1.0)
+		hitstop = 0.12
+		hitstop_max = 0.12
+
 	replay.record_tick(t_val, positions, postures, reactions, frame_hit_events)
-	var follow_clips: Array = pending_sim.get("follow_clips", ["", ""])
 	for i in 2:
 		var mv: String = moves[i]
-		var pose_t := float(t_val)
-		# True Beat-3 Exchange payoff: real crossfaded swing + second impact spark + camera punch!
-		if t_val > 28 and i < follow_clips.size() and not str(follow_clips[i]).is_empty() and reactions[i] == "":
-			mv = str(follow_clips[i])
-			if not bool(_follow_fired[i]):
-				_follow_fired[i] = true
-				var fcfg: Dictionary = fighters[i].CLIP_MAP.get(mv, {})
-				fighters[i].play_blended(str(fcfg.get("clip", "Mixamo_Elbow")), 0.12, 1.38)
-				_play_move_whoosh(mv)
-				vfx.dust(fighters[i].position, 2)
-			elif t_val == 34:
-				var mid_pt: Vector3 = (fighters[0].position + fighters[1].position) * 0.5 + Vector3(0.0, 1.05, 0.0)
-				var f_dir: Vector3 = (fighters[1 - i].position - fighters[i].position).normalized()
-				vfx.burst(mid_pt, f_dir, "Clean Hit")
-				arena.trigger_impact(mid_pt, "Clean Hit")
-				arena.punch_camera(f_dir, 0.16, -1.6, 1.2 if i == 0 else -1.2)
-				fighters[1 - i].apply_hit_impulse(f_dir, 0.70, true)
-				hud.pulse_speed_lines(0.65)
-				sfx.play("clean_hit", 1.12, -5.0)
-		else:
-			fighters[i].pose(mv, postures[i], pose_t, reactions[i])
+		# 3D curved strike arc ribbon along real limb trajectory during active swing window
+		if mv in Beat.STRIKES and reactions[i] == "":
+			var c_tick: float = eff_ticks[i] if eff_ticks[i] > 1.0 else 20.0
+			if float(t_val) >= c_tick - 6.0 and float(t_val) <= c_tick + 3.0:
+				var seg: Array = fighters[i].get_active_trail_segment(mv)
+				if seg.size() == 2:
+					var is_high: bool = bool(Beat.STRIKES[mv].get("high", false))
+					var arc_col := (Color(0.28, 0.94, 1.0) if i == 0 else Color(1.0, 0.34, 0.26)) if is_high else Color(1.0, 0.78, 0.22)
+					vfx.record_arc(i, seg[0], seg[1], arc_col)
+		# Continuous skid dust while sliding from real knockback
+		if float(kb_speeds[i]) > 0.045 and (t_val % 2 == 0):
+			var slide_dir := Vector3(beat.units[i].knockback_vel.x, 0.0, beat.units[i].knockback_vel.y)
+			vfx.skid_dust(fighters[i].position, slide_dir)
 		if mv in [Beat.STEP, "Left", "Right", Beat.ROLL, Beat.SLIDE, Beat.RUSH, Beat.SWEEP]:
 			if t_val == 4 or t_val == int(fighters[i].CLIP_MAP[mv].contact_tick):
 				vfx.dust(fighters[i].position)
 	# YOMI-style Hit-Cancel: return control early on Clean Hit / Guard Break instead of waiting out 45 ticks!
 	if beat.hit_cancel_ready and t_val >= 35 and int(beat.units[0].hp) > 0 and int(beat.units[1].hp) > 0:
 		arena.clear_cut()
+		vfx.clear_arcs()
 		log_text = "HIT CANCEL! Chain your next Move."
 		opening()
 		return
@@ -839,19 +897,28 @@ func _physics_process(delta: float) -> void:
 		describe()
 
 
-func _play_tier_sfx(tier: String, is_ko: bool) -> void:
-	sfx.play("dice_tick", 1.0, -5.0)
+func _play_hit_sfx(move_name: String, tier: String, is_ko: bool, struct_break: bool = false, wall_splat: bool = false) -> void:
+	var is_heavy: bool = move_name in [Beat.CROSS, Beat.HOOK, Beat.ROUNDHOUSE, Beat.SWEEP, Beat.RUSH]
 	match tier:
 		"Guard Break":
-			sfx.play("guard_break", 1.0, -2.0)
+			sfx.play("hit_bone_crack", 1.0, -1.0)
+			sfx.play("guard_break", 1.0, -2.5)
 		"Parried Off-Balance":
-			sfx.play("parry", 1.0, -3.0)
+			sfx.play("parry", 1.0, -2.5)
 		"Clean Hit":
-			sfx.play("clean_hit", 1.0, -3.0)
+			sfx.play("hit_heavy" if is_heavy else "hit_light", 1.0, -1.5 if is_heavy else -2.5)
 		_:
 			sfx.play("graze", 1.0, -5.0)
+	if struct_break:
+		sfx.play("hit_bone_crack", 0.92, -1.5)
+	if wall_splat:
+		sfx.play("hit_wall_splat", 1.0, -1.5)
 	if is_ko:
 		sfx.play("ko_gong", 1.0, -2.0)
+
+
+func _play_tier_sfx(tier: String, is_ko: bool) -> void:
+	_play_hit_sfx(Beat.JAB, tier, is_ko)
 
 
 func describe() -> void:

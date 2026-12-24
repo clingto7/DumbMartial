@@ -95,6 +95,18 @@ func set_slowmo(active: bool) -> void:
 	_pulse_tween.tween_property(_pulse_player, "pitch_scale", target_pitch, 0.16)
 
 
+func duck_pulse(duration: float = 0.09) -> void:
+	if _headless or muted or _pulse_player == null or not _pulse_active or not is_inside_tree():
+		return
+	_kill_pulse_tween()
+	var target_db := _pulse_target_db()
+	_pulse_player.volume_db = target_db - 18.0
+	_pulse_tween = create_tween()
+	_pulse_tween.set_ignore_time_scale(true)
+	_pulse_tween.tween_interval(maxf(duration, 0.02))
+	_pulse_tween.tween_property(_pulse_player, "volume_db", target_db, 0.14)
+
+
 func set_muted(value: bool) -> void:
 	muted = value
 	if muted:
@@ -142,6 +154,10 @@ static func _ensure_bank() -> void:
 	_bank["whoosh_high"] = _synth_whoosh(0.14, 1800.0, 420.0, 2.2, 0.0)
 	_bank["whoosh_low"] = _synth_whoosh(0.18, 680.0, 150.0, 1.8, 0.35)
 	_bank["clean_hit"] = _synth_clean_hit()
+	_bank["hit_light"] = _synth_hit_light()
+	_bank["hit_heavy"] = _synth_hit_heavy()
+	_bank["hit_bone_crack"] = _synth_hit_bone_crack()
+	_bank["hit_wall_splat"] = _synth_hit_wall_splat()
 	_bank["guard_break"] = _synth_guard_break()
 	_bank["parry"] = _synth_parry()
 	_bank["graze"] = _synth_graze()
@@ -252,6 +268,107 @@ static func _synth_clean_hit() -> AudioStreamWAV:
 		var raw := sub + slap + crack
 		out[i] = tanh(raw * 1.45) * 0.92 * (1.0 - 0.15 * u)
 	_apply_edge_fade(out, 0.001, 0.012)
+	return _make_wav(out)
+
+
+static func _synth_hit_light() -> AudioStreamWAV:
+	var duration := 0.12
+	var n := int(roundf(duration * MIX_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var svf := PackedFloat32Array([0.0, 0.0, 0.0])
+	var sub_p := 0.0
+	var snap_p := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var sub_f := 62.0 + (155.0 - 62.0) * exp(-t / 0.016)
+		sub_p += TAU * sub_f / float(MIX_RATE)
+		var sub := sin(sub_p) * exp(-t / 0.032) * 0.72
+		_svf_step(svf, _next_noise(), 2400.0 - 1100.0 * minf(t / 0.018, 1.0), 1.4)
+		var slap := clampf(svf[1] * 4.2, -1.0, 1.0) * exp(-t / 0.010) * 0.78
+		snap_p += TAU * 1380.0 / float(MIX_RATE)
+		var snap := sin(snap_p) * exp(-t / 0.006) * 0.55
+		out[i] = tanh((sub + slap + snap) * 1.55) * 0.90
+	_apply_edge_fade(out, 0.001, 0.010)
+	return _make_wav(out)
+
+
+static func _synth_hit_heavy() -> AudioStreamWAV:
+	var duration := 0.26
+	var n := int(roundf(duration * MIX_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var svf := PackedFloat32Array([0.0, 0.0, 0.0])
+	var sub_p := 0.0
+	var body_p := 0.0
+	var crack_p := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		# Deep chest-thump 140 -> 38 Hz sub drop
+		var sub_f := 38.0 + (140.0 - 38.0) * exp(-t / 0.030)
+		sub_p += TAU * sub_f / float(MIX_RATE)
+		var sub := sin(sub_p) * exp(-t / 0.088) * 1.05
+		# Saturated mid-bass body crunch
+		body_p += TAU * 92.0 / float(MIX_RATE)
+		var body := tanh(sin(body_p) * 2.4) * exp(-t / 0.055) * 0.55
+		# High-impact meaty slap + 1.4kHz snap
+		_svf_step(svf, _next_noise(), 1900.0 - 1100.0 * minf(t / 0.035, 1.0), 1.0)
+		var meat := clampf(svf[1] * 4.8, -1.0, 1.0) * exp(-t / 0.022) * 0.85
+		crack_p += TAU * 1420.0 / float(MIX_RATE)
+		var crack := (sin(crack_p) + 0.5 * sin(crack_p * 2.13)) * exp(-t / 0.009) * 0.62
+		out[i] = tanh((sub + body + meat + crack) * 1.50) * 0.95
+	_apply_edge_fade(out, 0.001, 0.018)
+	return _make_wav(out)
+
+
+static func _synth_hit_bone_crack() -> AudioStreamWAV:
+	var duration := 0.30
+	var n := int(roundf(duration * MIX_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var svf := PackedFloat32Array([0.0, 0.0, 0.0])
+	var sub_p := 0.0
+	var c1 := 0.0
+	var c2 := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var sub_f := 30.0 + (115.0 - 30.0) * exp(-t / 0.048)
+		sub_p += TAU * sub_f / float(MIX_RATE)
+		var sub := sin(sub_p) * exp(-t / 0.11) * 0.95
+		# Double-snap woody/bone crack at t=0 and t=0.018s
+		c1 += TAU * 1720.0 / float(MIX_RATE)
+		c2 += TAU * 2380.0 / float(MIX_RATE)
+		var snap1 := (sin(c1) * 0.6 + sin(c2) * 0.4) * exp(-t / 0.007) * 0.85
+		var snap2 := 0.0
+		if t >= 0.018:
+			var dt2 := t - 0.018
+			snap2 = (sin(c1 * 1.12) * 0.5 + sin(c2 * 0.94) * 0.5) * exp(-dt2 / 0.009) * 0.72
+		_svf_step(svf, _next_noise(), 2600.0 - 1500.0 * minf(t / 0.07, 1.0), 1.6)
+		var grit := clampf(svf[2] * 3.5, -1.0, 1.0) * exp(-t / 0.030) * 0.65
+		out[i] = tanh((sub + snap1 + snap2 + grit) * 1.45) * 0.95
+	_apply_edge_fade(out, 0.001, 0.020)
+	return _make_wav(out)
+
+
+static func _synth_hit_wall_splat() -> AudioStreamWAV:
+	var duration := 0.32
+	var n := int(roundf(duration * MIX_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var svf := PackedFloat32Array([0.0, 0.0, 0.0])
+	var sub_p := 0.0
+	var wood_p := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var sub_f := 34.0 + (86.0 - 34.0) * exp(-t / 0.065)
+		sub_p += TAU * sub_f / float(MIX_RATE)
+		var rumble := sin(sub_p) * exp(-t / 0.125) * 0.92
+		wood_p += TAU * 188.0 / float(MIX_RATE)
+		var timber := (sin(wood_p) + 0.42 * sin(wood_p * 2.71)) * exp(-t / 0.042) * 0.68
+		_svf_step(svf, _next_noise(), 950.0 - 520.0 * minf(t / 0.10, 1.0), 1.2)
+		var thud := clampf(svf[0] * 3.2, -1.0, 1.0) * exp(-t / 0.048) * 0.72
+		out[i] = tanh((rumble + timber + thud) * 1.45) * 0.94
+	_apply_edge_fade(out, 0.001, 0.024)
 	return _make_wav(out)
 
 

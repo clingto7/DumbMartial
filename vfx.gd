@@ -1,10 +1,12 @@
 extends Node3D
 ## Pooled zero-allocation hit sparks, ground shockwaves, and footwork dust puffs.
 
-const SPARK_COUNT := 28
-const WAVE_COUNT := 2
-const DUST_COUNT := 14
-const GRAVITY := -9.0
+const SPARK_COUNT := 44
+const WAVE_COUNT := 3
+const DUST_COUNT := 20
+const ARC_SLOTS := 2
+const ARC_MAX_PTS := 10
+const GRAVITY := -10.5
 
 var _rng := RandomNumberGenerator.new()
 var _spark_mats: Dictionary = {}
@@ -27,6 +29,11 @@ var _dust_vel: PackedVector3Array = PackedVector3Array()
 var _dust_life: PackedFloat32Array = PackedFloat32Array()
 var _dust_max: PackedFloat32Array = PackedFloat32Array()
 var _dust_color: Color = Color("ffd6a6")
+var _arc_nodes: Array[MeshInstance3D] = []
+var _arc_meshes: Array[ImmediateMesh] = []
+var _arc_mats: Array[StandardMaterial3D] = []
+var _arc_pts: Array = []
+var _arc_life: PackedFloat32Array = PackedFloat32Array()
 var _active_count := 0
 
 
@@ -35,6 +42,7 @@ func _ready() -> void:
 	_init_spark_pool()
 	_init_wave_pool()
 	_init_dust_pool()
+	_init_arc_pool()
 
 
 func _make_unshaded_mat(color: Color, alpha: bool) -> StandardMaterial3D:
@@ -53,7 +61,7 @@ func _init_spark_pool() -> void:
 		"red": _make_unshaded_mat(Color("ff4a4a"), false),
 	}
 	var box := BoxMesh.new()
-	box.size = Vector3(0.03, 0.03, 0.16)
+	box.size = Vector3(0.036, 0.036, 0.28)
 
 	_spark_pos.resize(SPARK_COUNT)
 	_spark_vel.resize(SPARK_COUNT)
@@ -123,6 +131,67 @@ func _init_dust_pool() -> void:
 		_dust_max[i] = 0.50
 
 
+func _init_arc_pool() -> void:
+	_arc_life.resize(ARC_SLOTS)
+	for i in ARC_SLOTS:
+		var im := ImmediateMesh.new()
+		var mat := _make_unshaded_mat(Color(0.35, 0.94, 1.0, 0.85), true)
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var mi := MeshInstance3D.new()
+		mi.mesh = im
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		add_child(mi)
+		_arc_nodes.append(mi)
+		_arc_meshes.append(im)
+		_arc_mats.append(mat)
+		_arc_pts.append([])
+		_arc_life[i] = 0.0
+
+
+func record_arc(slot: int, tip_world: Vector3, root_world: Vector3, color: Color) -> void:
+	if slot < 0 or slot >= ARC_SLOTS:
+		return
+	var pts: Array = _arc_pts[slot]
+	var ext_tip: Vector3 = tip_world + (tip_world - root_world).normalized() * 0.22
+	pts.append([ext_tip, root_world])
+	if pts.size() > ARC_MAX_PTS:
+		pts.pop_front()
+	_arc_life[slot] = 0.16
+	_arc_mats[slot].albedo_color = Color(color.r, color.g, color.b, 0.86)
+	_rebuild_arc(slot)
+	_active_count += 1
+
+
+func clear_arcs() -> void:
+	for i in ARC_SLOTS:
+		_arc_pts[i].clear()
+		_arc_life[i] = 0.0
+		_arc_meshes[i].clear_surfaces()
+		_arc_nodes[i].visible = false
+
+
+func _rebuild_arc(slot: int) -> void:
+	var pts: Array = _arc_pts[slot]
+	var im: ImmediateMesh = _arc_meshes[slot]
+	im.clear_surfaces()
+	if pts.size() < 2:
+		_arc_nodes[slot].visible = false
+		return
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in pts.size():
+		var pair: Array = pts[i]
+		var tip: Vector3 = pair[0]
+		var root: Vector3 = pair[1]
+		var age := float(i) / float(pts.size() - 1)
+		var inner := tip.lerp(root, 0.35 + 0.55 * age)
+		im.surface_add_vertex(tip)
+		im.surface_add_vertex(inner)
+	im.surface_end()
+	_arc_nodes[slot].visible = true
+
+
 func _alloc_slot(lifetimes: PackedFloat32Array) -> int:
 	var best_idx := 0
 	var lowest := lifetimes[0]
@@ -142,23 +211,28 @@ func set_dust_color(c: Color) -> void:
 
 
 func burst(at: Vector3, dir: Vector3, tier: String) -> void:
-	var count := 6
+	var count := 8
 	var mat_key := "white"
+	var speed_mult := 1.0
 	match tier:
 		"Guard Break":
-			count = 14
+			count = 20
 			mat_key = "gold"
+			speed_mult = 1.45
 		"Parried Off-Balance":
-			count = 10
+			count = 14
 			mat_key = "cyan"
+			speed_mult = 1.2
 		"KO":
-			count = 18
+			count = 26
 			mat_key = "red"
+			speed_mult = 1.65
 		"Clean Hit":
-			count = 10
+			count = 14
 			mat_key = "white"
+			speed_mult = 1.2
 		_:
-			count = 6
+			count = 8
 			mat_key = "white"
 
 	var base_dir := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.RIGHT
@@ -167,14 +241,14 @@ func burst(at: Vector3, dir: Vector3, tier: String) -> void:
 	for _k in count:
 		var idx := _alloc_slot(_spark_life)
 		var rand_vec := Vector3(
-			_rng.randf_range(-1.0, 1.0),
-			_rng.randf_range(0.05, 1.0),
-			_rng.randf_range(-1.0, 1.0)
+			_rng.randf_range(-0.9, 0.9),
+			_rng.randf_range(-0.15, 0.95),
+			_rng.randf_range(-0.9, 0.9)
 		)
 		if rand_vec.length_squared() > 0.0001:
 			rand_vec = rand_vec.normalized()
-		var vel := base_dir * 2.4 + rand_vec * _rng.randf_range(1.6, 3.2)
-		var life := _rng.randf_range(0.28, 0.42)
+		var vel := (base_dir * 3.8 + rand_vec * _rng.randf_range(2.2, 4.4)) * speed_mult
+		var life := _rng.randf_range(0.22, 0.38)
 		_spark_pos[idx] = at
 		_spark_vel[idx] = vel
 		_spark_life[idx] = life
@@ -183,7 +257,7 @@ func burst(at: Vector3, dir: Vector3, tier: String) -> void:
 		var mi := _sparks[idx]
 		mi.material_override = mat
 		mi.position = at
-		mi.scale = Vector3.ONE
+		mi.scale = Vector3(1.0, 1.0, 1.35 if speed_mult > 1.3 else 1.0)
 		mi.visible = true
 		_orient_spark(mi, at, vel)
 		_active_count += 1
@@ -224,6 +298,23 @@ func dust(at: Vector3, count: int = 3) -> void:
 		mi.visible = true
 		_dust_mats[idx].albedo_color = Color(_dust_color.r, _dust_color.g, _dust_color.b, 0.62)
 		_active_count += 1
+
+
+func skid_dust(at: Vector3, slide_dir: Vector3) -> void:
+	var idx := _alloc_slot(_dust_life)
+	var back := -slide_dir.normalized() if slide_dir.length_squared() > 0.001 else Vector3.LEFT
+	var jitter := Vector3(_rng.randf_range(-0.14, 0.14), 0.05, _rng.randf_range(-0.14, 0.14))
+	var vel := back * _rng.randf_range(0.8, 1.6) + Vector3(0.0, _rng.randf_range(0.25, 0.55), _rng.randf_range(-0.3, 0.3))
+	_dust_pos[idx] = at + jitter
+	_dust_vel[idx] = vel
+	_dust_life[idx] = 0.42
+	_dust_max[idx] = 0.42
+	var mi := _dusts[idx]
+	mi.position = _dust_pos[idx]
+	mi.scale = Vector3.ONE * 0.48
+	mi.visible = true
+	_dust_mats[idx].albedo_color = Color(_dust_color.r, _dust_color.g, _dust_color.b, 0.72)
+	_active_count += 1
 
 
 func step(dt: float) -> void:
@@ -296,6 +387,22 @@ func step(dt: float) -> void:
 		c.a = clampf((1.0 - t) * 0.62, 0.0, 1.0)
 		_dust_mats[i].albedo_color = c
 
+	for i in ARC_SLOTS:
+		var al := _arc_life[i]
+		if al <= 0.0:
+			continue
+		al -= dt
+		_arc_life[i] = al
+		if al <= 0.0:
+			_arc_pts[i].clear()
+			_arc_meshes[i].clear_surfaces()
+			_arc_nodes[i].visible = false
+			continue
+		alive += 1
+		var ac := _arc_mats[i].albedo_color
+		ac.a = clampf((al / 0.16) * 0.86, 0.0, 1.0)
+		_arc_mats[i].albedo_color = ac
+
 	_active_count = alive
 
 
@@ -309,4 +416,5 @@ func reset() -> void:
 	for i in DUST_COUNT:
 		_dust_life[i] = 0.0
 		_dusts[i].visible = false
+	clear_arcs()
 	_active_count = 0

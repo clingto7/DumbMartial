@@ -24,8 +24,11 @@ var impact_mat := StandardMaterial3D.new()
 var impact_timer := 0.0
 var impact_duration := 0.20
 var _cam_punch := Vector3.ZERO
+var _cam_punch_vel := Vector3.ZERO
 var _cam_roll := 0.0
 var _fov_kick := 0.0
+var _shake_axis := Vector3.RIGHT
+var _shake_phase := 0.0
 var _orbit_yaw := 0.0
 var _orbit_pitch := 0.0
 var _target_yaw := 0.0
@@ -336,13 +339,17 @@ func step_vfx(delta: float) -> void:
 
 func punch_camera(dir: Vector3, strength: float, fov_kick: float = 0.0, roll_deg: float = 0.0) -> void:
 	if dir.length_squared() > 0.0001 and not is_zero_approx(strength):
-		_cam_punch = (_cam_punch + dir.normalized() * strength).limit_length(1.2)
+		var ndir := dir.normalized()
+		_shake_axis = ndir
+		_cam_punch_vel += ndir * (strength * 14.0)
+		_cam_punch = (_cam_punch + ndir * (strength * 0.42)).limit_length(1.1)
 	_fov_kick = clampf(_fov_kick + fov_kick, -10.0, 10.0)
 	_cam_roll = clampf(_cam_roll + roll_deg, -12.0, 12.0)
 
 
 func reset_camera() -> void:
 	_cam_punch = Vector3.ZERO
+	_cam_punch_vel = Vector3.ZERO
 	_cam_roll = 0.0
 	_fov_kick = 0.0
 	_target_yaw = 0.0
@@ -378,9 +385,9 @@ func set_mouse_parallax(norm_pos: Vector2) -> void:
 func frame_fighters(p0: Vector3, p1: Vector3, deciding: bool, shake: float, delta: float, title_mode: bool = false) -> void:
 	var mid := (p0 + p1) * 0.5
 	var sep := p0.distance_to(p1)
-	var dist := _cut_dist if _cut_active else clampf(sep * 1.45 + 3.6, 5.2, 8.0)
-	var target_fov := (_cut_fov if _cut_active else (31.0 if title_mode else (28.5 if deciding else 30.5))) + _fov_kick
-	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 9.0, 0.0, 1.0))
+	var dist := _cut_dist if _cut_active else clampf(sep * 1.28 + 2.85, 3.85, 6.2)
+	var target_fov := (_cut_fov if _cut_active else (31.0 if title_mode else (28.0 if deciding else 29.8))) + _fov_kick
+	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 10.0, 0.0, 1.0))
 
 	var aim_yaw := _target_yaw + _parallax_yaw + (_cut_yaw if _cut_active else 0.0)
 	var aim_pitch := _target_pitch + _parallax_pitch + (_cut_pitch if _cut_active else 0.0)
@@ -388,27 +395,34 @@ func frame_fighters(p0: Vector3, p1: Vector3, deciding: bool, shake: float, delt
 		_title_drift_t += delta
 		aim_yaw += sin(_title_drift_t * 0.35) * 0.24
 		aim_pitch += cos(_title_drift_t * 0.24) * 0.04 + 0.04
-		dist = 6.2
+		dist = 5.8
 	_orbit_yaw = lerpf(_orbit_yaw, aim_yaw, clampf(delta * 10.0, 0.0, 1.0))
 	_orbit_pitch = lerpf(_orbit_pitch, aim_pitch, clampf(delta * 10.0, 0.0, 1.0))
 
-	var base_y := lerpf(2.00, 2.50, clampf((dist - 5.2) / 2.8, 0.0, 1.0))
-	var look_target := Vector3(clampf(mid.x, -2.8, 2.8) + (-0.68 if title_mode else 0.0), 0.96, clampf(mid.z, -1.2, 1.2))
+	var base_y := lerpf(1.78, 2.32, clampf((dist - 3.85) / 2.35, 0.0, 1.0))
+	var look_target := Vector3(clampf(mid.x, -2.8, 2.8) + (-0.68 if title_mode else 0.0), 0.98, clampf(mid.z, -1.2, 1.2))
 	var rel := Vector3(0.0, base_y - look_target.y, dist)
 	rel = rel.rotated(Vector3.RIGHT, -_orbit_pitch)
 	rel = rel.rotated(Vector3.UP, _orbit_yaw)
 	var target_pos := look_target + rel
 	target_pos.y = maxf(target_pos.y, 0.85)
-	target_pos.z = maxf(target_pos.z, 2.4)
+	target_pos.z = maxf(target_pos.z, 2.2)
 
-	var smooth := clampf(delta * 10.0, 0.0, 1.0)
+	var smooth := clampf(delta * 11.0, 0.0, 1.0)
 	var base_pos := camera.position.lerp(target_pos, smooth)
+	# Damped harmonic spring for directional whip-pan punch + crisp return
+	var spring_acc := -190.0 * _cam_punch - 19.0 * _cam_punch_vel
+	_cam_punch_vel += spring_acc * delta
+	_cam_punch = (_cam_punch + _cam_punch_vel * delta).limit_length(1.1)
+
 	if shake > 0.001:
-		base_pos += Vector3(randf_range(-shake, shake), randf_range(-shake, shake) * 0.8, 0.0)
+		_shake_phase += delta * 68.0
+		var dir_osc := sin(_shake_phase) * shake
+		var vert_osc := cos(_shake_phase * 1.43) * shake * 0.55
+		base_pos += _shake_axis * dir_osc + Vector3(0.0, vert_osc, 0.0)
 	camera.position = base_pos + _cam_punch
 	camera.look_at(look_target)
 	camera.rotation.z += deg_to_rad(_cam_roll)
 
-	_cam_punch = _cam_punch.lerp(Vector3.ZERO, clampf(delta * 10.0, 0.0, 1.0))
-	_fov_kick = lerpf(_fov_kick, 0.0, clampf(delta * 6.0, 0.0, 1.0))
-	_cam_roll = lerpf(_cam_roll, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+	_fov_kick = lerpf(_fov_kick, 0.0, clampf(delta * 7.5, 0.0, 1.0))
+	_cam_roll = lerpf(_cam_roll, 0.0, clampf(delta * 11.0, 0.0, 1.0))

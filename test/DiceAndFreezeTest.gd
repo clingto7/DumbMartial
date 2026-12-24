@@ -84,7 +84,7 @@ func test_structure_break_follow_clips_and_hit_modifier() -> void:
 	b.units[1].hp = 6
 	b.units[1].structure = 85
 	var res := b.simulate_beat(Beat.JAB, Beat.STEP)
-	assert_bool(res.follow_clips[0] != "").is_true()
+	assert_bool(b.hit_cancel_ready).is_true()
 	assert_bool(bool(res.contacts[0].get("structure_break", false))).is_true()
 	assert_int(b.units[1].structure).is_equal(0)
 

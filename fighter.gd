@@ -16,17 +16,17 @@ const CLIP_MAP := {
 	Beat.RUSH: {"clip": "Shield_Dash", "windup": 0.22, "contact": 0.56, "end": 1.083, "contact_tick": 20.0, "trail": "hand_l", "high": false},
 	Beat.SLIDE: {"clip": "Slide_Start", "windup": 0.18, "contact": 0.48, "end": 0.833, "contact_tick": 24.0, "trail": "foot_r", "high": false},
 	Beat.ROLL: {"clip": "Roll", "windup": 0.18, "contact": 0.72, "end": 1.458, "contact_tick": 18.0, "trail": "", "high": false},
-	Beat.ROUNDHOUSE: {"clip": "Mixamo_Roundhouse", "windup": 0.42, "contact": 0.92, "end": 2.10, "contact_tick": 25.0, "trail": "foot_r", "high": true},
-	Beat.ELBOW: {"clip": "Mixamo_Elbow", "windup": 0.24, "contact": 0.62, "end": 1.45, "contact_tick": 16.0, "trail": "hand_r", "high": true},
-	Beat.FLURRY: {"clip": "Mixamo_PunchCombo", "windup": 0.22, "contact": 0.88, "end": 1.95, "contact_tick": 19.0, "trail": "hand_l", "high": true},
+	Beat.ROUNDHOUSE: {"clip": "Mixamo_Roundhouse", "windup": 0.36, "contact": 0.86, "end": 1.62, "contact_tick": 25.0, "trail": "foot_r", "high": true},
+	Beat.ELBOW: {"clip": "Mixamo_Elbow", "windup": 0.20, "contact": 0.56, "end": 1.12, "contact_tick": 16.0, "trail": "hand_r", "high": true},
+	Beat.FLURRY: {"clip": "Mixamo_PunchCombo", "windup": 0.18, "contact": 0.72, "end": 1.46, "contact_tick": 19.0, "trail": "hand_l", "high": true},
 }
 
 const REACTION_MAP := {
-	"Guard Break": {"clip": "Mixamo_ShovedSpin", "start": 0.08, "end": 1.65, "ticks": 18.0},
-	"Clean Hit": {"clip": "Mixamo_StomachHit", "start": 0.04, "end": 0.92, "ticks": 15.0},
-	"Graze/Exchange": {"clip": "Hit_Chest", "start": 0.0, "end": 0.33, "ticks": 14.0},
-	"Parried Off-Balance": {"clip": "Hit_Knockback", "start": 0.05, "end": 0.78, "ticks": 14.0},
-	"KO": {"clip": "Death01", "start": 0.05, "end": 2.25, "ticks": 24.0},
+	"Guard Break": {"clip": "Mixamo_ShovedSpin", "start": 0.06, "end": 1.25, "ticks": 18.0},
+	"Clean Hit": {"clip": "Mixamo_StomachHit", "start": 0.04, "end": 0.78, "ticks": 14.0},
+	"Graze/Exchange": {"clip": "Hit_Chest", "start": 0.0, "end": 0.33, "ticks": 12.0},
+	"Parried Off-Balance": {"clip": "Hit_Knockback", "start": 0.04, "end": 0.68, "ticks": 14.0},
+	"KO": {"clip": "Death01", "start": 0.05, "end": 2.15, "ticks": 24.0},
 }
 
 var rig_root: Node3D
@@ -220,9 +220,43 @@ func apply_hit_impulse(world_dir: Vector3, strength: float, high_hit: bool = tru
 		hit_modifier.apply_impulse(world_dir, strength, high_hit)
 
 
+func set_hit_modifier_paused(p: bool) -> void:
+	if hit_modifier:
+		hit_modifier.paused = p
+
+
 func reset_hit_impulse() -> void:
 	if hit_modifier:
+		hit_modifier.paused = false
 		hit_modifier.reset_impulses()
+
+
+func get_bone_world_pos(bone_name: String, fallback_y: float = 1.0) -> Vector3:
+	if skeleton and bone_name != "":
+		var idx := skeleton.find_bone(bone_name)
+		if idx >= 0:
+			return skeleton.global_transform * skeleton.get_bone_global_pose(idx).origin
+	return global_position + Vector3(0.0, fallback_y, 0.0)
+
+
+func get_strike_contact_point(move_name: String, defender_fighter, high_hit: bool) -> Vector3:
+	var cfg: Dictionary = CLIP_MAP.get(move_name, {})
+	var atk_bone: String = str(cfg.get("trail", "hand_r"))
+	var def_bone: String = "spine_03" if high_hit else ("calf_r" if move_name in [Beat.SWEEP, Beat.SLIDE] else "pelvis")
+	var atk_pt := get_bone_world_pos(atk_bone, 1.25 if high_hit else 0.75)
+	var def_pt: Vector3 = defender_fighter.get_bone_world_pos(def_bone, 1.20 if high_hit else 0.55)
+	return atk_pt.lerp(def_pt, 0.38)
+
+
+func get_active_trail_segment(move_name: String) -> Array:
+	var cfg: Dictionary = CLIP_MAP.get(move_name, {})
+	var tip_bone: String = str(cfg.get("trail", ""))
+	if tip_bone == "" or not skeleton:
+		return []
+	var root_bone := "lowerarm_l" if tip_bone == "hand_l" else ("lowerarm_r" if tip_bone == "hand_r" else "calf_r")
+	var tip_pt := get_bone_world_pos(tip_bone, 1.0)
+	var root_pt := get_bone_world_pos(root_bone, 0.9)
+	return [tip_pt, root_pt]
 
 
 func _attach_garments() -> void:
@@ -540,7 +574,7 @@ func _seek_clip(clip: String, time_sec: float) -> void:
 	anim_player.advance(0.0)
 
 
-func pose(move: String, posture: String, tick: float, reaction: String) -> void:
+func pose(move: String, posture: String, tick: float, reaction: String, effective_c_tick: float = -1.0) -> void:
 	if rig_root:
 		rig_root.position = visual_offset
 	_hide_trails()
@@ -576,7 +610,7 @@ func pose(move: String, posture: String, tick: float, reaction: String) -> void:
 
 	if move in CLIP_MAP:
 		var cfg: Dictionary = CLIP_MAP[move]
-		var c_tick: float = cfg.contact_tick
+		var c_tick: float = effective_c_tick if effective_c_tick > 1.0 else float(cfg.contact_tick)
 		var anim_t := 0.0
 		if move == Beat.HASTY and tick < 10.0:
 			_seek_clip("Idle", tick * 0.03)

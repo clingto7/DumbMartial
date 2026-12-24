@@ -11,6 +11,9 @@ uniform vec3 grade_shadow : source_color = vec3(0.23, 0.25, 0.42);
 uniform vec3 grade_light : source_color = vec3(1.0, 0.90, 0.75);
 uniform float grade_strength : hint_range(0.0, 1.0) = 0.35;
 uniform float levels : hint_range(4.0, 64.0) = 20.0;
+uniform float impact_flash : hint_range(0.0, 1.0) = 0.0;
+uniform float impact_invert : hint_range(0.0, 1.0) = 0.0;
+uniform float chroma_shift : hint_range(0.0, 1.0) = 0.0;
 
 float bayer4x4(ivec2 px) {
 	int x = px.x % 4;
@@ -58,6 +61,14 @@ void fragment() {
 	vec2 puv = (floor(SCREEN_UV * safe_res) + 0.5) / safe_res;
 
 	vec3 col = texture(screen_tex, puv).rgb;
+	if (chroma_shift > 0.001) {
+		vec2 dir = normalize((SCREEN_UV - vec2(0.5)) + vec2(0.0001, 0.0));
+		vec2 off = dir * texel * (chroma_shift * 3.8);
+		float r_ch = texture(screen_tex, clamp(puv + off, vec2(0.0), vec2(1.0))).r;
+		float b_ch = texture(screen_tex, clamp(puv - off, vec2(0.0), vec2(1.0))).b;
+		col.r = mix(col.r, r_ch, 0.85);
+		col.b = mix(col.b, b_ch, 0.85);
+	}
 
 	// Stage palette color grading before ordered dither quantization.
 	float lum = dot(col, vec3(0.299, 0.587, 0.114));
@@ -115,6 +126,17 @@ void fragment() {
 		float vig = smoothstep(0.45, 1.15, radial) * clamp(slowmo_weight, 0.0, 1.0);
 		vec3 cool_tint = col * vec3(0.62, 0.80, 1.08) + vec3(0.02, 0.06, 0.14);
 		col = mix(col, clamp(cool_tint, 0.0, 1.0), vig * 0.6);
+	}
+
+	// Sakuga-style 1-2 frame high-contrast ink impact flash.
+	if (impact_flash > 0.001) {
+		float flash_lum = dot(col, vec3(0.299, 0.587, 0.114));
+		float bw = step(0.38, flash_lum);
+		vec3 sakuga = mix(vec3(0.05, 0.04, 0.06), vec3(0.99, 0.96, 0.90), bw);
+		if (impact_invert > 0.5) {
+			sakuga = vec3(1.0) - sakuga;
+		}
+		col = mix(col, sakuga, clamp(impact_flash, 0.0, 1.0));
 	}
 
 	ALBEDO = col;
