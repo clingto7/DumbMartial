@@ -479,8 +479,8 @@ func _fighter_panel(x: int, title: String, tint: Color, mirrored: bool) -> Label
 	var sb := _box_in(_combat_root, Rect2(x + (420.0 if mirrored else 0.0), 60, 0, 4), AMBER)
 	_struct_bars.append(sb)
 
-	_postures.append(_label_in(_combat_root, Rect2(x, 67, 180, 18), "", 12, MUTED, outer))
-	_stat_labels.append(_label_in(_combat_root, Rect2(x + (0 if mirrored else 190), 67, 230, 18), "", 11, MUTED, inner))
+	_postures.append(_label_in(_combat_root, Rect2(x + (170 if mirrored else 0), 67, 250, 18), "", 12, MUTED, outer))
+	_stat_labels.append(_label_in(_combat_root, Rect2(x + (0 if mirrored else 255), 67, 165, 18), "", 11, MUTED, inner))
 	_relic_labels.append(_label_in(_combat_root, Rect2(x, 86, 420, 18), "", 11, GOLD, outer))
 	return title_lbl
 
@@ -869,6 +869,7 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 				fill.color = (entry.tint as Color) if p < hp else (Color("#ffffffcc") if _pip_flash_t[i] > 0.0 and p == hp else TRACK)
 
 		var p_name: String = str(units[i].posture)
+		var sup_name: String = str(units[i].get("support", "TWO_FEET"))
 		var st_val := int(units[i].get("structure", 0))
 		var st_max := maxi(1, int(units[i].get("max_structure", 100)))
 		var st_frac := clampf(float(st_val) / float(st_max), 0.0, 1.0)
@@ -876,12 +877,24 @@ func refresh(units: Array, fight_number: int, beat_number: int, log_text: String
 		_struct_bars[i].size.x = st_w
 		_struct_bars[i].position.x = (1244.0 - st_w) if i == 1 else 36.0
 		_struct_bars[i].color = CORAL if st_frac >= 0.72 else AMBER
-		_postures[i].text = p_name.to_upper()
+		var sup_tag := "2-FEET"
+		match sup_name:
+			"GROUNDED_BACK", "GROUNDED_FACE":
+				sup_tag = "DOWN!"
+			"SINGLE_LEG_L", "SINGLE_LEG_R":
+				sup_tag = "1-LEG"
+			"CROUCHED":
+				sup_tag = "CROUCH"
+			_:
+				sup_tag = "2-FEET"
+		_postures[i].text = "%s · %s" % [p_name.to_upper(), sup_tag]
 		var p_color := MUTED
-		if p_name == "Off-Balance":
+		if sup_name in ["GROUNDED_BACK", "GROUNDED_FACE"] or p_name == "Off-Balance":
 			p_color = CORAL
-		elif p_name == "Forward":
+		elif sup_name in ["SINGLE_LEG_L", "SINGLE_LEG_R"] or p_name == "Forward":
 			p_color = AMBER
+		elif sup_name == "CROUCHED":
+			p_color = CYAN
 		_postures[i].add_theme_color_override("font_color", p_color)
 		_stat_labels[i].text = "F%d  A%d  I%d  G%d" % [
 			int(units[i].force), int(units[i].agility),

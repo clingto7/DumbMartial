@@ -227,6 +227,7 @@ func reset_continuous_state() -> void:
 		u.guard_zone = "OPEN"
 		u.last_hit_zone = ""
 		u.last_clearance_m = 0.0
+		u.whiff_stagger = false
 		u.knockback_vel = Vector2.ZERO
 		u.kb_offset = Vector2.ZERO
 		u.wall_splatted = false
@@ -251,6 +252,7 @@ func _assign_unit_move(i: int, move_name: String, force_pass: bool = false) -> D
 	u.move_iasa = int(fdata.iasa)
 	u.hit_cancel_at = -1
 	u.move_resolved = false
+	u.whiff_stagger = false
 	u.anim_reaction = ""
 	u.guard_zone = str(m.get("guard_zone", "HIGH_SHELL" if u.move in [GUARD, HASTY] else "OPEN"))
 	resolved[i] = false
@@ -313,7 +315,7 @@ func _advance_continuous_unit(i: int, _opp_start_dist: float) -> void:
 		else:
 			u.guard_zone = "OPEN"
 
-		# Honest physical footwork displacement from MoveCatalog (ZERO fake magnetism!)
+		# Honest physical footwork displacement synced to real strike active_start (coiled start -> explosive lunge into impact!)
 		var step_arr: Array = m.get("step", [0.0, 0.0])
 		var fwd_m := float(step_arr[0]) * move_scale
 		var side_m := float(step_arr[1]) * move_scale
@@ -321,9 +323,22 @@ func _advance_continuous_unit(i: int, _opp_start_dist: float) -> void:
 			side_m = (-0.95 if u.start.y >= 0.0 else 0.95) * move_scale
 		var perp := Vector2(-float(u.facing.y), float(u.facing.x))
 		var delta: Vector2 = u.facing * fwd_m + perp * side_m
-		var prev_t := smoothstep(0.0, 14.0, float(maxi(0, st - 1)))
-		var cur_t := smoothstep(0.0, 14.0, float(st))
+		var is_strike_u: bool = MoveCatalog.is_strike(str(u.move))
+		var lunge_end: float = 14.0
+		var prev_u: float = clampf(float(maxi(0, st - 1)) / lunge_end, 0.0, 1.0)
+		var cur_u: float = clampf(float(st) / lunge_end, 0.0, 1.0)
+		var prev_t: float = pow(prev_u, 1.35) if is_strike_u else smoothstep(0.0, 1.0, prev_u)
+		var cur_t: float = pow(cur_u, 1.35) if is_strike_u else smoothstep(0.0, 1.0, cur_u)
 		u.pos = (u.pos + delta * (cur_t - prev_t)).clamp(-LIMIT, LIMIT)
+
+		# Heavy committed whiff over-extension -> Off-Balance + Structure strain
+		if is_strike_u and st == int(u.get("move_iasa", 22)) and not bool(u.get("move_resolved", false)):
+			if int(m.get("force_mod", 0)) >= 2 or bool(m.get("risky", false)):
+				u.posture = "Off-Balance"
+				u.stance = "OFF-BALANCE"
+				u.whiff_stagger = true
+				u.structure = mini(MAX_STRUCTURE - 5, int(u.get("structure", 0)) + 15)
+
 		if st >= int(u.get("move_total", 34)):
 			u.state = "READY"
 			u.support = end_sup
@@ -601,6 +616,18 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 						push_dir_2d = attacker.facing
 					defender.knockback_vel = push_dir_2d * (base_kb * stale_push)
 
+					var was_off_bal: bool = str(defender.get("posture", "Stable")) == "Off-Balance" or str(defender.get("before", "Stable")) == "Off-Balance"
+					var was_forward: bool = str(defender.get("posture", "Stable")) == "Forward"
+					var was_single_leg: bool = str(defender.get("support", "TWO_FEET")) in ["SINGLE_LEG_L", "SINGLE_LEG_R"]
+					var def_was_striking: bool = str(defender.get("state", "READY")) == "ACTION" and MoveCatalog.is_strike(str(defender.move)) and not bool(defender.get("move_resolved", false))
+					var def_rem: int = effective_tick(1 - i, str(defender.move)) - int(defender.get("state_tick", 0))
+					var is_interrupt: bool = (hit.tier in ["Clean Hit", "Guard Break"]) and def_was_striking and def_rem >= 3
+					if is_interrupt:
+						hit["interrupted"] = true
+
+					var am_hit: Dictionary = MoveCatalog.get_move(str(hit.move))
+					var is_low_leg_hit: bool = (hit.tier in ["Clean Hit", "Guard Break"]) and not bool(hit.get("blocked", false)) and (str(hit.get("zone", "")) in ["leg_l", "leg_r"] or str(am_hit.get("zone", "")) == "LOW")
+
 					var s_gain := 22
 					if hit.tier == "Guard Break":
 						s_gain = 45
@@ -610,7 +637,14 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 						s_gain = 18
 					s_gain = int(round(float(s_gain) * stale_struct))
 					defender.structure = int(defender.get("structure", 0)) + s_gain
+
+					# Earned Knockdown triggers:
+					# 1. Sweep on single-leg opponent
+					# 2. Structure reaches 100 (posture collapse)
+					# 3. Cash-out Clean Hit / Guard Break on already Off-Balance or 1-Leg buckled defender!
 					var trigger_kd: bool = bool(hit.get("sweep_knockdown", false))
+					if (hit.tier in ["Clean Hit", "Guard Break"]) and not bool(hit.get("blocked", false)) and (was_off_bal or was_single_leg):
+						trigger_kd = true
 					if int(defender.structure) >= MAX_STRUCTURE:
 						defender.structure = 0
 						defender.posture = "Off-Balance"
@@ -620,27 +654,35 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 						defender.knockback_vel = push_dir_2d * (0.24 * stale_push)
 					elif defender.move != HASTY and defender.posture != "Off-Balance":
 						if not (bool(hit.get("blocked", false)) and "iron_root" in defender.get("relics", [])):
-							if hit.posture == "Off-Balance" and int(defender.get("grit", 2)) >= 4 and not bool(defender.get("poise_used", false)):
+							var target_posture: String = str(hit.posture)
+							if is_interrupt or is_low_leg_hit or (hit.tier == "Clean Hit" and (was_forward or was_single_leg)):
+								target_posture = "Off-Balance"
+							if target_posture == "Off-Balance" and int(defender.get("grit", 2)) >= 4 and not bool(defender.get("poise_used", false)):
 								defender.poise_used = true
 								defender.posture = "Forward"
 							else:
-								defender.posture = hit.posture
+								defender.posture = target_posture
+
+					# Low kick / leg attack buckles a standing defender onto 1 leg (setting up sweep/knockdown!)
+					if is_low_leg_hit and not trigger_kd and str(defender.get("support", "TWO_FEET")) in ["TWO_FEET", "CROUCHED"]:
+						defender.support = "SINGLE_LEG_R" if str(hit.get("zone", "")) == "leg_l" else "SINGLE_LEG_L"
+						defender.posture = "Off-Balance"
+						hit["leg_buckle"] = true
 
 					# Apply real hitstun & Knockdown (4D Support State -> GROUNDED_BACK!)
 					var stun_f := int({"Guard Break": 26, "Clean Hit": 18, "Graze/Exchange": 8}.get(hit.tier, 8))
 					if hit.tier in ["Clean Hit", "Guard Break"] or bool(hit.get("structure_break", false)) or trigger_kd:
-						var def_was_striking: bool = str(defender.get("state", "READY")) == "ACTION" and MoveCatalog.is_strike(str(defender.move)) and not bool(defender.get("move_resolved", false))
-						var def_rem := effective_tick(1 - i, str(defender.move)) - int(defender.get("state_tick", 0))
-						if def_was_striking and def_rem >= 3:
-							hit["interrupted"] = true
 						defender.state = "HITSTUN"
-						defender.hitstun = maxi(stun_f, 22 if trigger_kd else stun_f)
+						defender.hitstun = maxi(stun_f, 24 if trigger_kd else stun_f)
 						defender.state_tick = 0
 						defender.move_resolved = true
-						defender.anim_reaction = "Guard Break" if (hit.tier == "Guard Break" or trigger_kd) else "Clean Hit"
 						if trigger_kd:
 							defender.support = "GROUNDED_BACK"
+							defender.posture = "Off-Balance"
+							defender.anim_reaction = "Knockdown"
 							hit["knockdown"] = true
+						else:
+							defender.anim_reaction = "Guard Break" if hit.tier == "Guard Break" else "Clean Hit"
 						defender.combo_count = 0
 						attacker.combo_count = int(attacker.get("combo_count", 0)) + 1
 						hit["combo_count"] = int(attacker.combo_count)
@@ -657,6 +699,7 @@ func simulate_segment(player_move: String, enemy_move: String, force_pass: bool 
 						defender.hp = maxi(0, int(defender.hp) - 1)
 						defender.posture = "Off-Balance"
 						defender.support = "GROUNDED_BACK"
+						defender.anim_reaction = "Knockdown"
 						defender.hitstun = maxi(int(defender.hitstun), 24)
 						var bounce_dir: Vector2 = -push_dir_2d
 						defender.knockback_vel = bounce_dir * 0.11

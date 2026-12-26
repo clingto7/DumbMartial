@@ -695,6 +695,21 @@ static func moves_for_category(category: String, support: String, unlocked: Arra
 	return out
 
 
+static func strike_ease(frac: float, is_recovery: bool = false) -> float:
+	# Sakuga / fighting-game kinetic tension curve:
+	# Startup: deep slow anticipation coil (0..56% -> 0..14%) -> accelerating whip-snap (56..95% -> 14..100%) peaking AT impact!
+	# Recovery: immediate punch-through follow-through + crisp elastic recoil!
+	var f := clampf(frac, 0.0, 1.0)
+	if not is_recovery:
+		if f <= 0.56:
+			return lerpf(0.0, 0.14, pow(f / 0.56, 1.5))
+		if f <= 0.95:
+			var snap := (f - 0.56) / 0.39
+			return lerpf(0.14, 1.0, pow(snap, 1.85))
+		return 1.0
+	return 1.0 - pow(1.0 - f, 3.2)
+
+
 static func anim_u_for_tick(move_name: String, state_tick: float, eff_contact_tick: float = -1.0) -> float:
 	var m: Dictionary = CATALOG.get(move_name, {})
 	if m.is_empty():
@@ -711,12 +726,12 @@ static func anim_u_for_tick(move_name: String, state_tick: float, eff_contact_ti
 	if state_tick <= c_tick:
 		var frac := clampf((state_tick - 1.0) / maxf(c_tick - 1.0, 1.0), 0.0, 1.0)
 		if is_strike(move_name):
-			frac = pow(frac, 2.2)
+			frac = strike_ease(frac, false)
 		anim_t = lerpf(windup, contact, frac)
 	else:
 		var frac := clampf((state_tick - c_tick) / maxf(total_t - c_tick, 1.0), 0.0, 1.0)
 		if is_strike(move_name):
-			frac = 1.0 - pow(1.0 - frac, 3.0)
+			frac = strike_ease(frac, true)
 		anim_t = lerpf(contact, end_t, frac)
 	var clip_len := maxf(end_t, 0.001)
 	var solver = preload("res://capsule_solver.gd")

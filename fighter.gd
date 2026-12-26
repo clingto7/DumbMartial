@@ -24,6 +24,7 @@ const CLIP_MAP := {
 
 const REACTION_MAP := {
 	"Guard Break": {"clip": "Mixamo_ShovedSpin", "start": 0.06, "end": 1.25, "ticks": 18.0},
+	"Knockdown": {"clip": "Mixamo_KnockedDown", "start": 0.06, "end": 1.68, "ticks": 22.0},
 	"Clean Hit": {"clip": "Mixamo_StomachHit", "start": 0.04, "end": 0.78, "ticks": 14.0},
 	"Graze/Exchange": {"clip": "Hit_Chest", "start": 0.0, "end": 0.33, "ticks": 12.0},
 	"Parried Off-Balance": {"clip": "Hit_Knockback", "start": 0.04, "end": 0.68, "ticks": 14.0},
@@ -594,7 +595,7 @@ func _seek_clip(clip: String, time_sec: float) -> void:
 	anim_player.advance(0.0)
 
 
-func apply_support_visual(support: String, move_name: String = "") -> void:
+func apply_support_visual(support: String, move_name: String = "", kinetic_pitch: float = 0.0, kinetic_drop: float = 0.0) -> void:
 	if not rig_root:
 		return
 	var m := MoveCatalog.get_move(move_name)
@@ -602,22 +603,24 @@ func apply_support_visual(support: String, move_name: String = "") -> void:
 	var drop_y := float(mod.get("drop_y", 0.0))
 	var b_shift: Vector3 = mod.get("body_shift", Vector3.ZERO)
 	var h_shift: Vector3 = mod.get("head_shift", Vector3.ZERO)
+	var is_ground_clip := str(m.get("category", "")) == MoveCatalog.GROUND_CATEGORY
 	if support in MoveCatalog.SUPPORT_GROUNDED or bool(mod.get("grounded", false)):
-		rig_root.position = visual_offset + Vector3(0.0, 0.16, 0.0)
-		rig_root.rotation.x = -1.32
+		# Mixamo_KnockedDown / KipUp / GetUp carry real pelvis vertical gravity; no stiff plank rotation!
+		rig_root.position = visual_offset
+		rig_root.rotation.x = 0.0 if (is_ground_clip or _current_clip in ["Mixamo_KnockedDown", "Mixamo_KipUp", "Mixamo_GetUp", "Death01"]) else -0.18
 		rig_root.rotation.z = 0.0
 	else:
 		if support == "CROUCHED" and drop_y < 0.25:
-			drop_y = 0.28
-		rig_root.position = visual_offset + Vector3(b_shift.x * 0.5, -drop_y * 0.45, b_shift.z * 0.5)
-		rig_root.rotation.x = clampf(h_shift.z * 0.85, -0.35, 0.42)
-		rig_root.rotation.z = clampf(-h_shift.x * 0.95, -0.45, 0.45)
+			drop_y = 0.22
+		rig_root.position = visual_offset + Vector3(b_shift.x * 0.45, -drop_y * 0.28 - kinetic_drop, b_shift.z * 0.45)
+		rig_root.rotation.x = clampf(h_shift.z * 0.72 + kinetic_pitch, -0.32, 0.36)
+		rig_root.rotation.z = clampf(-h_shift.x * 0.85, -0.42, 0.42)
 
 
 func pose(move: String, posture: String, tick: float, reaction: String, effective_c_tick: float = -1.0, support: String = "TWO_FEET") -> void:
-	apply_support_visual(support, move if reaction == "" else "")
 	_hide_trails()
 	if not anim_player:
+		apply_support_visual(support, move if reaction == "" else "")
 		return
 
 	if reaction != last_reaction:
@@ -630,6 +633,8 @@ func pose(move: String, posture: String, tick: float, reaction: String, effectiv
 		if not cfg.is_empty():
 			var windup_t: float = lerpf(0.0, float(cfg.windup), smoothstep(0.0, 0.72, tick))
 			_seek_clip(str(cfg.clip), windup_t)
+		elif support in MoveCatalog.SUPPORT_GROUNDED and anim_player.has_animation("Mixamo_KnockedDown"):
+			_seek_clip("Mixamo_KnockedDown", 1.62 + 0.03 * sin(tick * PI))
 		else:
 			match posture:
 				"Forward":
@@ -638,13 +643,16 @@ func pose(move: String, posture: String, tick: float, reaction: String, effectiv
 					_seek_clip("Idle_Shield_Break", 0.44 + 0.05 * sin(tick * PI))
 				_:
 					_seek_clip("Idle", tick * 1.1)
+		apply_support_visual(support, move if reaction == "" else "")
 		return
 
 	# Execution phase (tick > 1.0)
 	if reaction != "" and reaction in REACTION_MAP:
 		var rcfg: Dictionary = REACTION_MAP[reaction]
 		var r_frac := clampf((tick - impact_tick) / float(rcfg.ticks), 0.0, 1.0)
-		_seek_clip(rcfg.clip, lerpf(rcfg.start, rcfg.end, r_frac))
+		var r_eased := 1.0 - pow(1.0 - r_frac, 2.2)
+		_seek_clip(rcfg.clip, lerpf(rcfg.start, rcfg.end, r_eased))
+		apply_support_visual(support, "")
 		return
 
 	if not cfg.is_empty():
@@ -652,24 +660,39 @@ func pose(move: String, posture: String, tick: float, reaction: String, effectiv
 		var anim_t := 0.0
 		if move == Beat.HASTY and tick < 10.0:
 			_seek_clip("Idle", tick * 0.03)
+			apply_support_visual(support, move)
 			return
 		var is_strike := MoveCatalog.is_strike(move) or (move in Beat.STRIKES)
 		var total_f := float(MoveCatalog.get_move(move).get("total", 45))
+		var kinetic_pitch := 0.0
+		var kinetic_drop := 0.0
 		if tick <= c_tick:
-			var frac := clampf((tick - 1.0) / maxf(c_tick - 1.0, 1.0), 0.0, 1.0)
-			if is_strike:
-				frac = pow(frac, 2.2)
+			var raw_frac := clampf((tick - 1.0) / maxf(c_tick - 1.0, 1.0), 0.0, 1.0)
+			var frac := MoveCatalog.strike_ease(raw_frac, false) if is_strike else raw_frac
 			anim_t = lerpf(float(cfg.windup), float(cfg.contact), frac)
-		else:
-			var frac := clampf((tick - c_tick) / maxf(total_f - c_tick, 1.0), 0.0, 1.0)
 			if is_strike:
-				frac = 1.0 - pow(1.0 - frac, 3.0)
+				if raw_frac <= 0.56:
+					# Coiled anticipation dip + slight load-back
+					var coil := sin((raw_frac / 0.56) * PI * 0.5)
+					kinetic_drop = 0.08 * coil
+					kinetic_pitch = -0.09 * coil
+				else:
+					# Accelerating forward hip/torso whip into strike!
+					var snap := pow(clampf((raw_frac - 0.56) / 0.39, 0.0, 1.0), 1.85)
+					kinetic_drop = lerpf(0.08, 0.015, snap)
+					kinetic_pitch = lerpf(-0.09, 0.15, snap)
+		else:
+			var raw_frac := clampf((tick - c_tick) / maxf(total_f - c_tick, 1.0), 0.0, 1.0)
+			var frac := MoveCatalog.strike_ease(raw_frac, true) if is_strike else raw_frac
 			anim_t = lerpf(float(cfg.contact), float(cfg.end), frac)
+			if is_strike:
+				kinetic_pitch = lerpf(0.14, 0.0, clampf(raw_frac * 2.2, 0.0, 1.0))
 		_seek_clip(str(cfg.clip), anim_t)
+		apply_support_visual(support, move, kinetic_pitch, kinetic_drop)
 
 		var trail_bone: String = str(cfg.get("trail", ""))
 		if tick > 1.0 and reaction == "" and trail_bone != "" and trail_bone in _trail_bars:
-			if tick >= c_tick - 6.0 and tick <= c_tick + 3.0:
+			if tick >= c_tick - 4.0 and tick <= c_tick + 3.0:
 				var bar: MeshInstance3D = _trail_bars[trail_bone]
 				var tmat: StandardMaterial3D = _trail_mats[trail_bone]
 				if bool(cfg.get("high", false)):
@@ -679,4 +702,8 @@ func pose(move: String, posture: String, tick: float, reaction: String, effectiv
 				bar.visible = true
 		return
 
-	_seek_clip("Idle", tick * 0.03)
+	if support in MoveCatalog.SUPPORT_GROUNDED and anim_player.has_animation("Mixamo_KnockedDown"):
+		_seek_clip("Mixamo_KnockedDown", 1.65)
+	else:
+		_seek_clip("Idle", tick * 0.03)
+	apply_support_visual(support, "")

@@ -583,9 +583,21 @@ func refresh() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
 			arena.reset_camera()
+		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and phase in ["DecisionWindow", "DiceRoll", "Choreography", "Replay"]:
+			arena.zoom_by(-0.48)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and phase in ["DecisionWindow", "DiceRoll", "Choreography", "Replay"]:
+			arena.zoom_by(0.48)
+		return
+	if event is InputEventMagnifyGesture:
+		if phase in ["DecisionWindow", "DiceRoll", "Choreography", "Replay"]:
+			arena.zoom_by((1.0 - event.factor) * 4.5)
+		return
+	if event is InputEventPanGesture:
+		if phase in ["DecisionWindow", "DiceRoll", "Choreography", "Replay"]:
+			arena.zoom_by(event.delta.y * 0.25)
 		return
 	if event is InputEventMouseMotion:
 		if phase in ["DecisionWindow", "DiceRoll", "Choreography", "Replay"]:
@@ -647,6 +659,10 @@ func _input(event: InputEvent) -> void:
 		restart()
 	elif event.keycode == KEY_C:
 		arena.reset_camera()
+	elif event.keycode == KEY_MINUS and phase in ["DecisionWindow", "DiceRoll", "Choreography", "Replay"]:
+		arena.zoom_by(0.55)
+	elif event.keycode == KEY_EQUAL and phase in ["DecisionWindow", "DiceRoll", "Choreography", "Replay"]:
+		arena.zoom_by(-0.55)
 	elif event.keycode == KEY_D:
 		toggle_deck_mode()
 	elif event.keycode == KEY_P:
@@ -1001,8 +1017,9 @@ func _physics_process(delta: float) -> void:
 		choreo_hit_cursor += 1
 		var target: int = hit.attacker if hit.tier == "Parried Off-Balance" else 1 - hit.attacker
 		var is_ko: bool = int(beat.units[target].hp) == 0 or int(beat.units[hit.attacker].hp) == 0
+		var is_kd: bool = bool(hit.get("knockdown", false))
 		var vfx_tier := "KO" if int(beat.units[target].hp) == 0 else str(hit.tier)
-		reactions[target] = vfx_tier
+		reactions[target] = "KO" if int(beat.units[target].hp) == 0 else ("Knockdown" if is_kd else str(hit.tier))
 		if int(beat.units[hit.attacker].hp) == 0:
 			reactions[hit.attacker] = "KO"
 		fighters[target].set_flash(true, vfx_tier)
@@ -1027,7 +1044,7 @@ func _physics_process(delta: float) -> void:
 		var imp_str := float({"Guard Break": 0.55, "Clean Hit": 0.48, "Parried Off-Balance": 0.85, "Graze/Exchange": 0.72}.get(hit.tier, 0.45))
 		fighters[target].apply_hit_impulse(impulse_dir, imp_str, high_hit)
 		vfx.burst(contact_pt, impulse_dir, vfx_tier)
-		vfx.dust(def_pos, 5 if hit.tier == "Guard Break" else 2)
+		vfx.dust(def_pos, 8 if is_kd else (5 if hit.tier == "Guard Break" else 2))
 
 		var is_heavy_move: bool = hit.move in [Beat.CROSS, Beat.HOOK, Beat.ROUNDHOUSE, Beat.SWEEP, Beat.RUSH]
 		var struct_brk: bool = bool(hit.get("structure_break", false))
@@ -1167,6 +1184,8 @@ func describe() -> void:
 			extra += " (+%dP)" % int(hit.heal)
 		if bool(hit.get("interrupted", false)):
 			extra += " [INTERRUPT]"
+		if bool(hit.get("leg_buckle", false)):
+			extra += " [LEG BUCKLE]"
 		if bool(hit.get("wall_splat", false)):
 			extra += " [WALL SPLAT]"
 		if bool(hit.get("knockdown", false)):
@@ -1183,6 +1202,8 @@ func describe() -> void:
 		var reason := "Whiff"
 		if code == "FUMBLE":
 			reason = "Fumble!"
+		elif bool(a.get("whiff_stagger", false)) or bool(b.get("whiff_stagger", false)):
+			reason = "Whiff Over-Extended -> Off-Balance"
 		elif a.move in ["Left", "Right"] or b.move in ["Left", "Right"]:
 			reason = "Depth Sidestep"
 		elif a.move == Beat.ROLL or b.move == Beat.ROLL:

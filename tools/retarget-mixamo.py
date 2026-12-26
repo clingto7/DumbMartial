@@ -15,7 +15,7 @@ import json
 import os
 import struct
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 RIG_PATH = os.path.join(REPO_ROOT, "assets", "characters", "fighter_rig.glb")
@@ -146,10 +146,24 @@ def retarget_file(target_arm, clip_name, src_path, mirror=False, frame_step=2):
     if frames[-1] != f_end:
         frames.append(f_end)
 
+    src_hip_name = _find_bone_name(src_arm.data.bones, "mixamorig:Hips")
+    src_hip_rest_z = (src_arm.matrix_world @ src_arm.data.bones[src_hip_name].matrix_local).translation.z if src_hip_name else 0.95
+    tgt_pelvis_pb = target_arm.pose.bones.get("pelvis")
+    tgt_pelvis_rest_z = (target_arm.matrix_world @ tgt_pelvis_pb.bone.matrix_local).translation.z if tgt_pelvis_pb else 0.95
+    pelvis_basis_inv = (target_arm.matrix_world @ tgt_pelvis_pb.bone.matrix_local).to_3x3().inverted() if tgt_pelvis_pb else Matrix.Identity(3)
+    hip_scale = tgt_pelvis_rest_z / max(abs(src_hip_rest_z), 0.1)
+
     for frame in frames:
         bpy.context.scene.frame_set(frame)
         bpy.context.view_layer.update()
         out_frame = frame - f_start
+        # Retarget vertical pelvis height drop/jump (keeps horizontal root deterministic while giving ducks/jumps/knockdowns real gravity!)
+        if src_hip_name and tgt_pelvis_pb:
+            src_hip_cur_z = (src_arm.matrix_world @ src_arm.pose.bones[src_hip_name].matrix).translation.z
+            dz_world = max(-0.92, min(0.68, (src_hip_cur_z - src_hip_rest_z) * hip_scale))
+            tgt_pelvis_pb.location = pelvis_basis_inv @ Vector((0.0, 0.0, dz_world))
+            tgt_pelvis_pb.keyframe_insert(data_path="location", frame=out_frame)
+            bpy.context.view_layer.update()
         for s_real, t_final in pairs:
             src_pb = src_arm.pose.bones[s_real]
             tgt_pb = target_arm.pose.bones[t_final]
@@ -202,12 +216,15 @@ def mirror_existing_action(target_arm, src_act_name, dst_act_name, frame_step=2)
     if frames[-1] != f_end:
         frames.append(f_end)
 
-    # Sample mirrored desired world rotations first while src_act is active
+    # Sample mirrored desired world rotations + pelvis vertical location while src_act is active
     sampled = {}
+    sampled_pelvis_loc = {}
     for frame in frames:
         bpy.context.scene.frame_set(frame)
         bpy.context.view_layer.update()
         fmap = {}
+        if "pelvis" in target_arm.pose.bones:
+            sampled_pelvis_loc[frame] = target_arm.pose.bones["pelvis"].location.copy()
         for b in bone_names:
             pb = target_arm.pose.bones[b]
             cur_w = (target_arm.matrix_world @ pb.matrix).to_3x3().normalized()
@@ -229,6 +246,11 @@ def mirror_existing_action(target_arm, src_act_name, dst_act_name, frame_step=2)
     ordered = [b for b in bone_names]
     for frame in frames:
         out_frame = frame - f_start
+        if frame in sampled_pelvis_loc and "pelvis" in target_arm.pose.bones:
+            ppb = target_arm.pose.bones["pelvis"]
+            ppb.location = sampled_pelvis_loc[frame]
+            ppb.keyframe_insert(data_path="location", frame=out_frame)
+            bpy.context.view_layer.update()
         fmap = sampled[frame]
         for b in ordered:
             if b not in fmap:
